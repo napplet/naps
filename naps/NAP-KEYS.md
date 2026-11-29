@@ -41,7 +41,7 @@ RegisterResult = {
 }
 ```
 
-**`registerAction(action)`** -- Declares a named action that the shell can bind to a key. The `defaultKey` is a hint only — the shell decides the actual binding. Returns the assigned binding if one was made immediately. The shell MAY defer binding until the user configures it.
+**`registerAction(action)`** -- Declares a named action that the shell can bind to a key. The `defaultKey` is a hint only — the shell decides the actual binding. Returns the assigned binding if one was made immediately. The shell MAY defer binding until the user configures it. A `defaultKey` already bound to another action, by this napplet or another, is not bound: registration succeeds and `binding` is absent.
 
 **`unregisterAction(actionId)`** -- Removes a previously registered action. The shell removes any binding for it and updates the napplet's suppress list.
 
@@ -166,6 +166,7 @@ Shells MUST NOT bind actions to reserved keys. Napplets MUST NOT use reserved ke
 - The shell MUST respond to `keys.registerAction` with a `keys.registerAction.result` carrying the same `id`.
 - The shell MUST push `keys.bindings` whenever the binding set for a napplet changes (initial load, user rebind, action register/unregister). The message contains the complete list, not a diff.
 - The shell MAY assign a binding immediately using the napplet's `defaultKey` hint, or MAY leave the action unbound until the user configures it.
+- The shell MUST NOT bind a combo that is already bound to another action, by this napplet or another. It MUST leave such an action unbound (`binding` absent) rather than reject registration. No combo is bound to more than one action.
 - The shell MAY send `keys.action` to trigger a napplet's registered action from outside (e.g., a global keybinding targets a specific napplet's action even when that napplet does not have focus).
 - The shell MAY enforce ACL checks on `keys` capabilities (e.g., restricting which napplets can register actions or receive forwarded keystrokes).
 - The shell MUST NOT bind actions to reserved keys (Tab, Shift+Tab, Escape, browser-reserved shortcuts).
