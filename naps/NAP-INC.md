@@ -116,8 +116,8 @@ exact equality over the resulting stable topic.
 
 **`channel.open(target)`** — Opens a point-to-point channel to a napplet
 identified by its endpoint identifier. The shell validates the target and checks ACL on open.
-The opener receives a `ChannelHandle`. Before reporting success, the runtime
-MUST enqueue `inc.channel.opened` for the target. If the target is not found,
+The opener receives a `ChannelHandle`; the target is notified first (see
+[Channel management](#channel-management)). If the target is not found,
 has no live endpoint, cannot receive the notification, or is ACL-denied, the
 request fails. The shell validates once on open. Subsequent messages flow
 without per-message authorization.
@@ -151,8 +151,10 @@ Both handles become terminal and their `onClosed` handlers are notified via
 
 A payload is any value the projection's carrier can represent. The projection
 defines that value model. The runtime MUST deliver each payload unchanged: it
-MUST NOT inspect, re-encode, or convert it, and a receiver gets a value equal to
-the one sent under that model. Receivers validate payload content.
+MUST NOT alter, re-encode, or convert it, and a receiver gets a value equal to
+the one sent under that model. The runtime MUST NOT route or authorize on
+payload content. It MAY measure payload size to enforce limits. Receivers
+validate payload content.
 
 ## Wire Protocol
 
@@ -332,8 +334,8 @@ consume a topic itself instead of routing it to subscribers.
 - The runtime-provided binding MUST retain the terminal `inc.channel.closed`
   record. A later `ChannelHandle.onClosed` registration MUST receive it.
 - The shell MUST forward `inc.channel.emit` messages to the channel peer as `inc.channel.event`.
-- After open, the runtime MUST NOT re-authorize or inspect individual channel
-  messages. Authorization happens once, on open.
+- After open, the runtime MUST NOT re-authorize individual channel messages.
+  Authorization happens once, on open.
 - The runtime MAY bound buffers, message rates, and payload sizes as policy. It
   MUST NOT silently drop a channel message, handle, or broadcast delivery. When
   a limit prevents delivery, it MUST close the affected channel and send
