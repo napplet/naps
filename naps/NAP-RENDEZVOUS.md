@@ -466,3 +466,7 @@ Unresolved interoperability decisions to settle during review before finalizing:
 ## Implementations
 
 None yet -- draft specification for discussion in [Discussion #149](https://github.com/napplet/naps/discussions/149).
+
+## Changelog
+
+- `c82c0a6` - Propose cross-shell live sessions, discovery, pre-connection admission, privacy posture, and mandatory `rendezvous/1` wire profile.
