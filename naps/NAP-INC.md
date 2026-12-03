@@ -377,3 +377,4 @@ boundary. A projection defines how its authenticated endpoint is bound.
 - `13fed4b` - Made sender attestation runtime-derived and carrier-neutral.
 - `6446441` - Made channel handles symmetric with target attachment, delivery ordering, and terminal notification.
 - `24ab958` - Replaced bare dTag peer identity with authenticated endpoint identifiers for all manifest kinds and adopted injected-domain availability.
+- `739a5c8` - Removed virtual-relay remnants: no shell-intercepted topics or host transport detail; payloads are projection-defined and delivered unchanged; channel limits close with a reason instead of dropping.
