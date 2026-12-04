@@ -154,9 +154,9 @@ The projection's value model defines the accepted payloads. A projection MAY
 exclude values its carrier cannot deliver to every recipient, such as a value
 that can be transferred only once. It MUST define how the runtime-provided
 binding rejects an excluded payload before emission, so no recipient receives
-it. The runtime MUST deliver each payload unchanged: it
-MUST NOT alter, re-encode, or convert it, and a receiver gets a value equal to
-the one sent under that model. The runtime MUST NOT route or authorize on
+it. The runtime MUST deliver each payload so the receiver gets a value equal to
+the value sent, under the projection's value model. This guarantee is only as
+strong as that model. The runtime MUST NOT route or authorize on
 payload content. It MAY measure payload size to enforce limits. Receivers
 validate payload content.
 
