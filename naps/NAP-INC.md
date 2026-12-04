@@ -343,13 +343,17 @@ consume a topic itself instead of routing it to subscribers.
 - The shell MUST forward `inc.channel.emit` messages to the channel peer as `inc.channel.event`.
 - After open, the runtime MUST NOT re-authorize individual channel messages.
   Authorization happens once, on open.
-- The runtime MAY bound buffers, message rates, and payload sizes as policy. It
-  MUST NOT silently drop a channel message, handle, or broadcast delivery. When
-  a limit prevents delivery, it MUST close the affected channel and send
-  `inc.channel.closed` with a `reason` to both endpoints.
+- The runtime MAY bound buffers, message rates, and payload sizes as policy.
+  Limits apply per channel. When a limit prevents delivery on a channel, the
+  runtime MUST close that channel and send `inc.channel.closed` with a `reason`
+  to both endpoints. It MUST NOT silently drop a channel message or handle.
 - The shell MUST send `inc.channel.closed` to both sides when a channel is torn down (graceful close, endpoint destruction, ACL revocation, or a limit above).
 - The shell MUST respond to `inc.channel.list` with `inc.channel.list.result` listing the napplet's active channels.
-- The shell MUST deliver `inc.channel.broadcast` to all open channel peers of the sender, excluding the sender itself.
+- The shell MUST fan out `inc.channel.broadcast` to every open channel peer of
+  the sender, excluding the sender itself. For each peer channel, the runtime
+  MUST either deliver the payload or close that channel under the limit rule
+  above. It MUST NOT silently skip a peer. Broadcast is not atomic: closing one
+  channel does not close the others.
 - The shell MUST clean up channel state when a napplet endpoint is destroyed, sending `inc.channel.closed` with `reason: "peer destroyed"` to the surviving endpoint.
 - The shell MAY enforce ACL checks on `inc.channel.open` (e.g., restrict which endpoint identifiers a napplet can open channels to).
 - The shell MAY impose a maximum number of concurrent channels per napplet.
