@@ -150,8 +150,11 @@ Both handles become terminal and their `onClosed` handlers are notified via
 
 ### Payloads
 
-A payload is any value the projection's carrier can represent. The projection
-defines that value model. The runtime MUST deliver each payload unchanged: it
+The projection's value model defines the accepted payloads. A projection MAY
+exclude values its carrier cannot deliver to every recipient, such as a value
+that can be transferred only once. It MUST define how the runtime-provided
+binding rejects an excluded payload before emission, so no recipient receives
+it. The runtime MUST deliver each payload unchanged: it
 MUST NOT alter, re-encode, or convert it, and a receiver gets a value equal to
 the one sent under that model. The runtime MUST NOT route or authorize on
 payload content. It MAY measure payload size to enforce limits. Receivers
