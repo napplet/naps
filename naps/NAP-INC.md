@@ -392,3 +392,8 @@ boundary. A projection defines how its authenticated endpoint is bound.
 - `24ab958` - Replaced bare dTag peer identity with authenticated endpoint identifiers for all manifest kinds and adopted injected-domain availability.
 - `739a5c8` - Removed virtual-relay remnants: no shell-intercepted topics or host transport detail; payloads are projection-defined and delivered unchanged; channel limits close with a reason instead of dropping.
 - `fc05e0b` - Allowed runtimes to measure payload size for limits while forbidding alteration and content-based routing or authorization.
+- `b4a31a1` - Stated channel-open ordering as target notification enqueued before the opener's result, not cross-endpoint receipt order.
+- `8aafd61` - Let the projection exclude payloads its carrier cannot deliver to every recipient, rejected by the binding before emission.
+- `9bb2c1c` - Made receiver-observed value equality under the projection's model the sole payload delivery rule.
+- `7aff1ef` - Required the binding to reject oversized topic emits before emission; the shell does not route an oversized `inc.emit`.
+- `b0cb301` - Applied channel limits per channel; broadcast delivers or closes each peer channel, never silently skips one, and is not atomic.
