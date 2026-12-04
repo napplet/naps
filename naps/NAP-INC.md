@@ -13,17 +13,15 @@ Inter-Napplet Communication
 
 ## Description
 
-NAP-INC provides topic-based publish/subscribe and point-to-point channels for communication between napplets. The contract is inter-napplet rather than inter-frame: [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) uses sandboxed iframes and `postMessage` today, but the INC API describes shell-mediated communication between napplet endpoints and does not require every implementation target to be modeled as a browser frame.
-
-Under the [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) iframe transport, sandboxed napplets cannot communicate directly because the `allow-same-origin` sandbox token is absent -- they have opaque origins with no shared context. The shell routes messages between napplets using typed `inc.*` messages over the [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) wire format. Topic-based INC is loose coupling: the sender does not know who (if anyone) receives the message. Channel-based INC is tight coupling: a napplet opens a named connection to a specific peer and the shell validates the target once on open. The shell MAY also use INC topics for internal coordination (state operations, service commands, configuration).
+NAP-INC lets napplets message each other through the runtime. Topics are loose publish/subscribe: the emitter does not know who, if anyone, receives. Channels are point-to-point connections to one peer endpoint, authorized once on open. The runtime routes every message and attests its sender. INC carries napplet-to-napplet messages only; the runtime offers its own capabilities through their own domains, never through INC topics.
 
 ## API Surface
 
 | Operation | Parameters | Result | Wire |
 |-----------|------------|--------|------|
-| `emit` | `topic` or convention URI (`tstr`), optional `payload` (`any`) | none | `inc.emit` |
-| `on` | `topic` (`tstr`), event handler for `IncEvent` | `Subscription` handle | `inc.subscribe` / `inc.subscribe.result` |
-| `channel.open` | `target` (`tstr`, peer endpoint identifier) | `ChannelHandle` | `inc.channel.open` / `inc.channel.open.result` |
+| `emit` | `topic` or convention URI (`text`), optional `payload` (`any`) | none | `inc.emit` |
+| `on` | `topic` (`text`), event handler for `IncEvent` | `Subscription` handle | `inc.subscribe` / `inc.subscribe.result` |
+| `channel.open` | `target` (`text`, peer endpoint identifier) | `ChannelHandle` | `inc.channel.open` / `inc.channel.open.result` |
 | `channel.onOpened` | handler for inbound `ChannelHandle` | `Subscription` handle | `inc.channel.opened` |
 | `channel.list` | none | list of `ChannelInfo` | `inc.channel.list` / `inc.channel.list.result` |
 | `channel.broadcast` | `payload` (`any`) | none | `inc.channel.broadcast` |
@@ -40,7 +38,7 @@ Under the [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) iframe tran
 |-------|----------|------|-------|
 | `topic` | yes | text | Opaque topic name. Matched by exact string equality. |
 | `sender` | yes | text | Runtime-attested emitting napplet endpoint identifier. |
-| `payload` | no | any | Per-message data. |
+| `payload` | no | any | Per-message data. See [Payloads](#payloads). |
 
 `ChannelHandle` fields:
 
@@ -55,7 +53,7 @@ Under the [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) iframe tran
 |-------|----------|------|-------|
 | `channelId` | yes | text | Shell-assigned channel id. |
 | `sender` | yes | text | Sender endpoint identifier. |
-| `payload` | no | any | Channel payload. |
+| `payload` | no | any | Channel payload. See [Payloads](#payloads). |
 
 `ChannelClosed` fields:
 
@@ -118,8 +116,9 @@ exact equality over the resulting stable topic.
 
 **`channel.open(target)`** — Opens a point-to-point channel to a napplet
 identified by its endpoint identifier. The shell validates the target and checks ACL on open.
-The opener receives a `ChannelHandle`. Before reporting success, the runtime
-MUST enqueue `inc.channel.opened` for the target. If the target is not found,
+The opener receives a `ChannelHandle`. The runtime enqueues the target's
+notification before it sends the opener's result (see
+[Channel management](#channel-management)). If the target is not found,
 has no live endpoint, cannot receive the notification, or is ACL-denied, the
 request fails. The shell validates once on open. Subsequent messages flow
 without per-message authorization.
@@ -149,6 +148,21 @@ record.
 Both handles become terminal and their `onClosed` handlers are notified via
 `inc.channel.closed`.
 
+### Payloads
+
+The projection's value model defines the accepted payloads. A projection MAY
+exclude values its carrier cannot deliver to every recipient, such as a value
+that can be transferred only once. It MUST define how the runtime-provided
+binding rejects an excluded payload before emission, so no recipient receives
+it. The runtime MUST deliver each payload so the receiver gets a value equal to
+the value sent, under the projection's value model. This guarantee is only as
+strong as that model. The runtime MUST NOT route or authorize on
+payload content. It MAY measure payload size to enforce limits. The
+runtime-provided binding MUST reject a topic `emit` that exceeds a size limit
+before emission. The shell MUST NOT route an oversized `inc.emit`; topics carry
+no delivery confirmation. Channel limits follow
+[Channel management](#channel-management). Receivers validate payload content.
+
 ## Wire Protocol
 
 INC operations use the [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) wire format (`{ "type": "domain.action", ...payload }`).
@@ -163,14 +177,8 @@ INC operations use the [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303
 | `inc.unsubscribe` | napplet -> shell | `topic` |
 | `inc.event` | shell -> napplet | `topic`, `sender` (endpoint identifier), `payload`? |
 
-Key design notes:
-
-- `inc.emit` has no `id` field — it is fire-and-forget with no acknowledgment.
-- `inc.emit` carries the stable topic and transposed payload, not the developer-facing convention URI.
-- `inc.subscribe` uses `id` for correlation so the shim can confirm the subscription was registered.
-- `inc.subscribe.result` confirms registration by echoing the `id`.
-- `inc.unsubscribe` is fire-and-forget (no `id`, no result message).
-- `inc.event` has no `id` field — it is a shell-initiated delivery identified by `topic` and `sender` (the emitting napplet's endpoint identifier).
+Messages without `id` are fire-and-forget. `inc.emit` carries the stable topic
+and transposed payload, never the developer-facing convention URI.
 
 ### Channels
 
@@ -187,20 +195,8 @@ Key design notes:
 | `inc.channel.close` | napplet -> shell | `channelId` |
 | `inc.channel.closed` | shell -> napplet | `channelId`, `reason`? (string) |
 
-Key design notes:
-
-- `inc.channel.open` uses `id` for correlation; the result returns a shell-assigned `channelId`.
-- `inc.channel.opened` is a target-side push with no request `id`. It carries
-  the same `channelId`; `peer` is the runtime-attested opener endpoint identifier.
-- The runtime MUST enqueue `inc.channel.opened` for the target before sending a
-  successful `inc.channel.open.result` to the opener.
-- For each endpoint, handle creation MUST precede any `inc.channel.event` or
-  `inc.channel.closed` for that channel.
-- `inc.channel.emit` has no `id` field — fire-and-forget like `inc.emit`.
-- `inc.channel.event` has no `id` field — shell-initiated delivery, carries `channelId` + `sender`.
-- `inc.channel.broadcast` has no `id` field — fire-and-forget to all open channel peers.
-- `inc.channel.close` has no `id` — the `channelId` identifies the target channel.
-- `inc.channel.closed` is a shell-initiated notification sent on graceful close, peer destruction, or ACL revocation.
+`inc.channel.opened` and `inc.channel.closed` are runtime pushes routed by
+`channelId`. Ordering rules are in [Channel management](#channel-management).
 
 ### Examples
 
@@ -302,22 +298,14 @@ channel's application semantics.
 
 ## Topic Conventions
 
-Topics use a prefix convention to signal direction and scope:
+Napplet conventions use the stable topic `napplet:<archetype>/<intent>` (e.g.,
+`napplet:profile/open`). The payload carries per-message data. A producer MAY
+emit the full convention URI; the runtime MUST transpose it before routing.
+Consumers subscribe to the stable topic without query parameters.
 
-| Prefix | Direction | Meaning |
-|--------|-----------|---------|
-| `shell:*` | napplet -> shell | Commands sent by a napplet to the shell (e.g., `shell:state-get`) |
-| `napplet:<archetype>/<intent>` | bidirectional | Archetype-scoped messages between napplets (e.g., `napplet:profile/open`, `napplet:dm/open`) |
-
-The routed topic is the stable message identity. The payload carries per-message
-data. A convention producer MAY use the full convention URI when calling
-`emit`; the runtime MUST transpose it before routing. Consumers subscribe to the
-stable topic without query parameters.
-
-These prefixes are advisory. Except for an explicitly intercepted shell topic,
-the shell treats the complete topic as opaque text. It MUST NOT parse, decode,
-normalize, prefix-match, or wildcard-match a topic for routing. Therefore
-query transposition happens before topic routing, never as part of matching.
+The runtime treats every topic as opaque text. It MUST NOT parse, decode,
+normalize, prefix-match, or wildcard-match a topic for routing, and MUST NOT
+consume a topic itself instead of routing it to subscribers.
 
 ## Shell Behavior
 
@@ -331,7 +319,6 @@ query transposition happens before topic routing, never as part of matching.
 - The shell MUST NOT deliver `inc.event` back to the emitting napplet (sender exclusion).
 - The shell MUST respond to `inc.subscribe` with `inc.subscribe.result` carrying the same `id`.
 - The shell MUST honor `inc.unsubscribe` by removing the subscription for that topic.
-- The shell MAY intercept specific topic prefixes (e.g., `shell:*`) for internal command handling rather than routing them to other napplets.
 - The shell MAY enforce ACL checks on INC capabilities and reject subscriptions or emits that violate shell policy.
 
 ### Channel management
@@ -342,7 +329,9 @@ query transposition happens before topic routing, never as part of matching.
 - The runtime MUST derive the opener endpoint identifier from its authenticated endpoint. The
   opener cannot set or override `peer` in `inc.channel.opened`.
 - The runtime MUST enqueue `inc.channel.opened` for the target before it sends a
-  successful `inc.channel.open.result` to the opener.
+  successful `inc.channel.open.result` to the opener. For each endpoint, handle
+  creation MUST precede any `inc.channel.event` or `inc.channel.closed` for that
+  channel.
 - The runtime-provided binding MUST materialize a `ChannelHandle` from
   `inc.channel.opened` and retain it until at least one `channel.onOpened`
   handler receives it.
@@ -351,27 +340,23 @@ query transposition happens before topic routing, never as part of matching.
   It MUST NOT silently discard buffered channel messages.
 - The runtime-provided binding MUST retain the terminal `inc.channel.closed`
   record. A later `ChannelHandle.onClosed` registration MUST receive it.
-- A runtime MAY bound unopened-handle or message buffers. On overflow it MUST
-  close the channel and notify both endpoints instead of silently dropping the
-  handle or messages.
 - The shell MUST forward `inc.channel.emit` messages to the channel peer as `inc.channel.event`.
-- The shell MUST NOT perform per-message validation on channel messages after open — only the initial open is validated once (auth-on-open model).
-- The shell MUST send `inc.channel.closed` to both sides when a channel is torn down (graceful close, iframe removal, or ACL revocation).
+- After open, the runtime MUST NOT re-authorize individual channel messages.
+  Authorization happens once, on open.
+- The runtime MAY bound buffers, message rates, and payload sizes as policy.
+  Limits apply per channel. When a limit prevents delivery on a channel, the
+  runtime MUST close that channel and send `inc.channel.closed` with a `reason`
+  to both endpoints. It MUST NOT silently drop a channel message or handle.
+- The shell MUST send `inc.channel.closed` to both sides when a channel is torn down (graceful close, endpoint destruction, ACL revocation, or a limit above).
 - The shell MUST respond to `inc.channel.list` with `inc.channel.list.result` listing the napplet's active channels.
-- The shell MUST deliver `inc.channel.broadcast` to all open channel peers of the sender, excluding the sender itself.
+- The shell MUST fan out `inc.channel.broadcast` to every open channel peer of
+  the sender, excluding the sender itself. For each peer channel, the runtime
+  MUST either deliver the payload or close that channel under the limit rule
+  above. It MUST NOT silently skip a peer. Broadcast is not atomic: closing one
+  channel does not close the others.
 - The shell MUST clean up channel state when a napplet endpoint is destroyed, sending `inc.channel.closed` with `reason: "peer destroyed"` to the surviving endpoint.
 - The shell MAY enforce ACL checks on `inc.channel.open` (e.g., restrict which endpoint identifiers a napplet can open channels to).
 - The shell MAY impose a maximum number of concurrent channels per napplet.
-
-## Channels vs Topics
-
-Topics and channels serve different communication patterns within NAP-INC:
-
-**Topics** are loose-coupled publish/subscribe. Any napplet can subscribe to any topic; the sender does not know who (if anyone) will receive the message. There is no persistent connection. Topics are well-suited for infrequent coordination — UI commands, state sync, configuration events, and notifications.
-
-**Channels** are pre-authorized point-to-point connections. A napplet calls `channel.open(target)` to establish a channel to a specific peer identified by its endpoint identifier. The shell validates the target once on open (auth-on-open model): it checks that the target exists, has a live napplet endpoint, and passes ACL. After open, messages flow between the two endpoints without per-message shell validation. Channels are well-suited for sustained data streams, real-time collaboration, and command channels between specific napplets.
-
-Both are part of the same `inc` namespace and share the [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) wire format. A napplet may use both simultaneously.
 
 ## Security Considerations
 
@@ -382,16 +367,17 @@ boundary. A projection defines how its authenticated endpoint is bound.
 ### Topics
 
 - Topic namespaces are not enforced — any napplet can emit on any topic. The shell MAY restrict topics via ACL.
-- After convention URI transposition, payloads are opaque to topic routing. Receiving napplets are responsible for validating payload content.
+- Payloads are opaque to the runtime (see [Payloads](#payloads)). Receivers validate content.
 - Sender exclusion prevents echo loops but does not prevent a napplet from emitting messages on any topic. Receivers should check the `sender` endpoint identifier if sender identity matters for their use case.
 
 ### Channels
 
-- Channel authorization is validated once on `inc.channel.open`. After open, messages flow without per-message shell validation. A compromised browser extension could forge messages on an open channel — this is an accepted trust boundary, the same as topic-based INC.
+- Channel authorization is validated once on `inc.channel.open`. Sender attestation still applies to every channel message.
 - An inbound `ChannelHandle` means runtime ACL permitted the channel. It does
   not imply application-level consent. The target MAY close it immediately.
 - Unclaimed inbound handles and buffered messages consume runtime resources.
-  The runtime SHOULD rate-limit opens and bound buffers per napplet.
+  The runtime SHOULD rate-limit opens and bound buffers per napplet, under the
+  limit rule in [Channel management](#channel-management).
 - Channel IDs are opaque. Napplets cannot enumerate or guess other channels' IDs. This prevents channel hijacking.
 - `inc.channel.broadcast` reaches all open channel peers. Napplets SHOULD NOT send sensitive data via broadcast. For confidential communication, use a named channel with a specific target.
 
@@ -404,3 +390,10 @@ boundary. A projection defines how its authenticated endpoint is bound.
 - `13fed4b` - Made sender attestation runtime-derived and carrier-neutral.
 - `6446441` - Made channel handles symmetric with target attachment, delivery ordering, and terminal notification.
 - `24ab958` - Replaced bare dTag peer identity with authenticated endpoint identifiers for all manifest kinds and adopted injected-domain availability.
+- `739a5c8` - Removed virtual-relay remnants: no shell-intercepted topics or host transport detail; payloads are projection-defined and delivered unchanged; channel limits close with a reason instead of dropping.
+- `fc05e0b` - Allowed runtimes to measure payload size for limits while forbidding alteration and content-based routing or authorization.
+- `b4a31a1` - Stated channel-open ordering as target notification enqueued before the opener's result, not cross-endpoint receipt order.
+- `8aafd61` - Let the projection exclude payloads its carrier cannot deliver to every recipient, rejected by the binding before emission.
+- `9bb2c1c` - Made receiver-observed value equality under the projection's model the sole payload delivery rule.
+- `7aff1ef` - Required the binding to reject oversized topic emits before emission; the shell does not route an oversized `inc.emit`.
+- `b0cb301` - Applied channel limits per channel; broadcast delivers or closes each peer channel, never silently skips one, and is not atomic.
