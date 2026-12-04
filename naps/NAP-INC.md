@@ -116,7 +116,8 @@ exact equality over the resulting stable topic.
 
 **`channel.open(target)`** — Opens a point-to-point channel to a napplet
 identified by its endpoint identifier. The shell validates the target and checks ACL on open.
-The opener receives a `ChannelHandle`; the target is notified first (see
+The opener receives a `ChannelHandle`. The runtime enqueues the target's
+notification before it sends the opener's result (see
 [Channel management](#channel-management)). If the target is not found,
 has no live endpoint, cannot receive the notification, or is ACL-denied, the
 request fails. The shell validates once on open. Subsequent messages flow
