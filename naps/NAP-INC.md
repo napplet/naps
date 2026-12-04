@@ -157,8 +157,11 @@ binding rejects an excluded payload before emission, so no recipient receives
 it. The runtime MUST deliver each payload so the receiver gets a value equal to
 the value sent, under the projection's value model. This guarantee is only as
 strong as that model. The runtime MUST NOT route or authorize on
-payload content. It MAY measure payload size to enforce limits. Receivers
-validate payload content.
+payload content. It MAY measure payload size to enforce limits. The
+runtime-provided binding MUST reject a topic `emit` that exceeds a size limit
+before emission. The shell MUST NOT route an oversized `inc.emit`; topics carry
+no delivery confirmation. Channel limits follow
+[Channel management](#channel-management). Receivers validate payload content.
 
 ## Wire Protocol
 
