@@ -23,7 +23,7 @@ The napplet supplies the server identity and the MCP operation it wants. The she
 | Operation | Parameters | Result | Wire |
 |-----------|------------|--------|------|
 | `discover` | optional `query` (`CvmDiscoverQuery`) | list of `CvmServer` | `cvm.discover` / `cvm.discover.result` |
-| `authorize` | `server` (`CvmServerRef`), optional `scopes` (list of text) | `CvmAuthorization` | `cvm.authorize` / `cvm.authorize.result` |
+| `authorize` | `server` (`CvmServerRef`) | `CvmAuthorization` | `cvm.authorize` / `cvm.authorize.result` |
 | `request` | `server` (`CvmServerRef`), `message` (`McpMessage`), optional `options` (`CvmRequestOptions`) | `McpMessage` or `null` | `cvm.request` / `cvm.request.result` |
 | `listTools` | `server` (`CvmServerRef`), optional `options` (`CvmRequestOptions`) | list of `McpTool` | wrapper over `request` |
 | `callTool` | `server` (`CvmServerRef`), `name` (text), optional `args` (`JsonObject`), optional `options` (`CvmRequestOptions`) | `McpToolResult` | wrapper over `request` |
@@ -71,7 +71,6 @@ Enumerations:
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `expiresAt` | integer | yes | Signed event expiry in Unix seconds. |
-| `scopes` | list of text | conditional | Exact scopes in the established grant, in any order. These may differ from the napplet’s request. Required for a scoped grant. Omitted for unrestricted access. |
 
 `CvmDiscoverQuery`:
 
@@ -93,7 +92,7 @@ Enumerations:
 | `description` | text | no | Human-readable server description. |
 | `capabilities` | list of text | no | MCP server capability names, such as `tools`, `resources`, or `prompts`; never tool names or common-schema hashes. Omit when unknown. |
 | `paymentRequired` | boolean | no | Advisory shell-derived pricing hint; see Payment handling. Omit when unknown. |
-| `authorization` | `CvmServerAuthorization` | no | Advertised authorization requirements and scope hints. Omit when all fields are unknown. |
+| `authorization` | `CvmServerAuthorization` | no | Advertised authorization requirements. Omit when all fields are unknown. |
 
 `CvmServerAuthorization`:
 
@@ -101,15 +100,6 @@ Enumerations:
 |-------|------|----------|-------------|
 | `requirement` | `"required"` or `"optional"` | no | From CEP-75 `auth`. Required means at least one capability requires authorization. Optional means the server accepts authorization. |
 | `maxLifetimeSeconds` | integer | no | Positive lifetime advertised by `auth_max_lifetime`, in seconds. |
-| `supportsScopes` | boolean | no | Present and true when the server advertises `auth_scopes`. Omit when unknown. |
-| `scopes` | list of `CvmScopeHint` | no | Known scope suggestions. Each value can be passed directly in the `authorize` scope list. Omit when none are known. |
-
-`CvmScopeHint`:
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `value` | text | yes | Exact CEP-75 scope string. |
-| `description` | text | no | Server-supplied display text for this scope. |
 
 `CvmRequestOptions`:
 
@@ -229,16 +219,7 @@ by the query. Discovery MUST NOT require a session, consent, or an authenticated
 MCP list request. Omit missing or malformed claims independently. Missing
 `auth` leaves the requirement unknown even when other fields are present.
 
-The shell MUST include valid application-defined values from repeated
-`auth_scope` tags. When the server advertises `auth_scopes`, it MUST also derive
-`tools/call:<name>`, `prompts/get:<name>`, and `resources/read:<uri-prefix>`
-from known announced tool names, prompt names, and concrete resource URIs,
-respectively. Use the entire advertised URI as the prefix. CEP-75 prefix
-matching can grant access to more than one resource. Preserve each value
-exactly and return it once. A capability category alone supplies no named scope.
-
-These hints may be incomplete. A scope entry alone MUST NOT imply scope
-enforcement. Discovery grants no authority. A napplet that needs an operation's
+Discovery grants no authority. A napplet that needs an operation's
 requirements at call time can inspect the server's MCP `-32044` error.
 
 ### Message handling
@@ -324,10 +305,10 @@ another napplet, even if the server retains state after local closure.
 
 ### Authorizing a session as the user
 
-`authorize(server, scopes?)` asks the shell to authorize this endpoint's session transport
+`authorize(server)` asks the shell to authorize this endpoint's session transport
 key to act as the current user with the named server under [CEP-75 Transport
 Key Authorization (draft)](https://github.com/ContextVM/contextvm-docs/pull/61). The napplet MAY call it before initialization.
-Success returns the expiry and approved scopes once the session is ready to
+Success returns the expiry once the session is ready to
 use under the user's delegation. The napplet can immediately list or call tools.
 
 For a new session, or one whose initialization required authorization, the
@@ -341,45 +322,21 @@ napplet tool call.
 A legacy server can ignore the grant and still answer either request. Before
 reporting success the runtime MUST also have verified evidence that this server
 implements CEP-75, such as its signed `auth` advertisement or its authenticated
-CEP-75 authorization challenge. A scoped grant additionally requires verified
-scope support (`auth_scopes`). Evidence MAY come from the presenting exchange.
+CEP-75 authorization challenge. Evidence MAY come from the presenting exchange.
 If the runtime cannot establish support, it MUST return
 `"authorization unavailable"` and retire the presentation key. A rejected
 grant returns `"authorization denied"`. Closure, timeout, or handshake failure
 returns the corresponding session, timeout, or initialization error. An
 uncertain presentation MUST retire the key. Late replies MUST NOT restore it.
 
-The napplet proposes the CEP-75 scopes it wants for this session. Omitting `scopes` requests unrestricted delegation. An explicit
-list MUST contain at least one distinct value. Empty lists, duplicate values,
-and malformed scope strings return `"invalid request"` before prompting.
-The runtime MUST preserve scope strings exactly, including colons in resource
-URI prefixes. For example, `tools/call:search` requests one named tool with
-any arguments. CEP-75 defines scope syntax and matching for tools, prompts,
-resources, and application-defined scopes. The shell SHOULD request scopes
-only when the server advertises `auth_scopes`. It MUST NOT fall back to an
-unrestricted grant if scoped delegation is unavailable.
-
-#### Progressive scope requests and user control
-
-Subject to shell policy, the shell and user MAY expand or restrict the
-napplet's proposal. The user MAY grant additional scopes, exclude requested
-scopes, choose a scoped grant for an unrestricted request, or explicitly
-approve unrestricted access for a scoped request. An empty selection declines
-the request. The shell MUST obtain affirmative approval for unrestricted
-access and MUST NOT infer it from an empty selection.
-
-For a later request, the shell MAY offer to retain scopes from the current
-binding for the same authenticated endpoint, server, user identity, and
-transport key. It MAY propose the union of those scopes and the newly
-requested scopes. The prompt SHOULD distinguish retained, added, and removed
-scopes. The shell MUST show the requesting napplet, identity, server pubkey,
-transport key, expiry, and complete proposed grant. The user MUST approve
-the effective selection and expiry before the runtime requests a new signature.
-Prior approval alone MUST NOT broaden or extend a grant.
+The shell MUST show the requesting napplet, user identity, server pubkey,
+transport key, and expiry. It MUST explain that the key can act as the user
+on that server until expiry. The user MUST approve before the runtime requests
+a new signature.
 
 Descriptions SHOULD come from the server's verified advertisements. Existing
 payment and per-operation shell policy still apply. The shell MUST choose a
-short lifetime within any known server maximum. Refusal returns
+short lifetime within the advertised maximum, or 86400 seconds when absent. Refusal returns
 `"authorization denied"`. The shell MUST NOT submit a replacement or prompt
 again without further user action. Declining a change leaves a still-valid
 binding in effect. The shell MUST serialize grant changes per session.
@@ -389,12 +346,9 @@ Only identical pending requests MAY share approval.
 
 The runtime MUST reserve a transport key exclusive to this endpoint and server
 session. It MUST obtain and verify a CEP-75 event signed by the approved
-identity with the approved audience, transport key, and expiry. The runtime MUST build the CEP-75 signing
-request from the user-approved selection. For a scoped signing request, the
-signed scope set MUST be a nonempty subset of that selection. For an
-unrestricted signing request, the signed event MUST omit scopes. The runtime
-MUST discard a mismatched event and return `"authorization unavailable"`.
-It MUST keep
+identity with the approved audience, transport key, and expiry. The signed event MUST contain only the requested
+`aud`, `cnf`, and `exp` tags. The runtime MUST discard a mismatched event
+and return `"authorization unavailable"`. It MUST keep
 the event private and present it only inside an encrypted CEP-75 request to
 that server. The napplet cannot supply a signing template or receive the signed event.
 If private signing or encrypted presentation is unavailable, `authorize` MUST
@@ -404,24 +358,16 @@ On first presentation, the runtime MUST serialize concurrent requests so only
 one carries the event. Once accepted, subsequent messages use the bound key.
 Before presentation, notifications and responses MUST NOT carry the event or
 be treated as proof of a binding. A repeated `authorize` MAY reuse an already accepted binding
-on a ready session only when its signed scopes exactly match the requested set
-(including unrestricted access) and no fresh event is required. A scope change
-requires a new signed event for the same identity and key. The runtime MUST
-serialize its presentation with session traffic so a later call cannot use a
-superseded broader grant. If presentation of the replacement fails or its outcome is uncertain,
+on a ready session for the same identity only while valid and when no fresh event is required.
+The runtime MUST serialize renewal with session traffic. If presentation of the replacement fails or its outcome is uncertain,
 the runtime MUST retire the key before dispatching further application calls.
 
 A server's `-32044` rejection requires a
 fresh event before retry. The runtime MUST surface the rejection to the caller
 (including during implicit initialization) and MUST NOT automatically prompt or
 replay the operation. The napplet MAY call `authorize` and resubmit the rejected
-request once. For `insufficient_scope`, the napplet SHOULD request the needed scopes from
-`error.data.scope` and any prior scopes it wants to retain. The napplet MUST
-NOT assume the shell merges grants or grants every requested scope. It SHOULD
-check that the returned grant covers the operation before retrying.
-Raw requests preserve the structured MCP error. Wrappers that return only text
-errors MUST report `"insufficient scope"`; a napplet needing the server's
-suggested scopes can use the raw request interface. A second rejection MUST end that logical request.
+request once. Raw requests preserve the structured MCP error.
+A second rejection MUST end that logical request.
 
 Expiry, session closure, endpoint destruction, or a change of user identity
 MUST discard the local grant and retire its key. Late signer results MUST NOT
@@ -562,8 +508,8 @@ schema caches are independent. A prohibited cache choice returns
 |------|-----------|----------------|
 | `cvm.discover` | napplet -> shell | `id`, `query?` |
 | `cvm.discover.result` | shell -> napplet | `id`, `servers?`, `error?` |
-| `cvm.authorize` | napplet -> shell | `id`, `server`, `scopes?` |
-| `cvm.authorize.result` | shell -> napplet | `id`, `expiresAt?`, `scopes?`, `error?` |
+| `cvm.authorize` | napplet -> shell | `id`, `server` |
+| `cvm.authorize.result` | shell -> napplet | `id`, `expiresAt?`, `error?` |
 | `cvm.request` | napplet -> shell | `id`, `server`, `message`, `options?` |
 | `cvm.request.result` | shell -> napplet | `id`, `message?`, `error?` |
 | `cvm.close` | napplet -> shell | `id`, `server` |
@@ -605,12 +551,7 @@ requests use complete values.
          "description": "Relay intelligence exposed through MCP over Nostr",
          "authorization": {
            "requirement": "required",
-           "maxLifetimeSeconds": 3600,
-           "supportsScopes": true,
-           "scopes": [
-             { "value": "tools/call:get_relay" },
-             { "value": "app:admin", "description": "Manage relay settings" }
-           ]
+           "maxLifetimeSeconds": 3600
          }
        }
      ]
@@ -787,16 +728,11 @@ These cases exercise the contract; they are not implementation test results.
 | Case | Required outcome |
 |------|------------------|
 | The cache contains A and B. A query supplies only B's pubkey and a limit of one. | Only B can be returned. A query for an unknown key returns an empty list. |
-| A server advertises `auth_scopes`, a named tool, and a custom `auth_scope`, with no `auth` tag. | Discovery returns scope support and both scope values. It omits `requirement` and opens no session. |
-| A authorizes before initialization while B targets the same server. | An approved unrestricted grant returns the expiry with scopes omitted. A completes authenticated initialization before success. B has a separate transport key. |
+| A server advertises a valid maximum lifetime without `auth`. | Discovery reports the lifetime, omits `requirement`, and opens no session. |
+| A authorizes before initialization while B targets the same server. | An approved grant returns its expiry. A completes authenticated initialization before success. B has a separate transport key. |
 | A authorizes an already initialized session. | Present the grant on a session ping. On success A can call a tool immediately. |
 | A legacy server ignores the grant and answers initialize successfully without evidence of CEP-75 support. | Return `authorization unavailable` and retire the key. |
-| A requests search and save. The user approves search alone. | Success returns only `tools/call:search` in `scopes`. A signed event with no scopes or with an added scope is discarded. |
-| A holds search and requests save. The shell offers to retain search. | Approval of both returns both. Approval of save alone replaces search. Declining sends no replacement and leaves the current grant valid until it otherwise ends. |
-| A requests search. The user also selects an unrequested scope, or explicitly approves unrestricted access. | The runtime requests a signature for the approved selection. Success reports the signed scopes, or omits scopes for unrestricted access. |
-| A omits scopes. The user selects search alone. | The signing request and successful result contain only search. Clearing the selection declines. |
-| A submits an empty scope list while an unrestricted grant exists. | Return `invalid request` before reuse or signing. |
-| A narrows an unrestricted grant to one tool. The server rejects the replacement. | Surface the rejection and retire the key before further application calls. |
+| The signer returns an extra claim or changes the approved expiry. | Discard the event before presentation and return `authorization unavailable`. |
 | A closes while the signer prompt is open. | The pending authorization returns `session closed`. Late approval cannot install a grant. |
 | A and B call the same server using MCP ID `1`; A closes. | A's pending call fails with `session closed`; B's call and events remain usable. |
 | A registers `onEvent` without an open session; B receives a server request. | A receives nothing. Only B can answer the request. |
