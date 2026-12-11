@@ -23,6 +23,7 @@ The napplet supplies the server identity and the MCP operation it wants. The she
 | Operation | Parameters | Result | Wire |
 |-----------|------------|--------|------|
 | `discover` | optional `query` (`CvmDiscoverQuery`) | list of `CvmServer` | `cvm.discover` / `cvm.discover.result` |
+| `authorize` | `server` (`CvmServerRef`) | `CvmAuthorization` | `cvm.authorize` / `cvm.authorize.result` |
 | `request` | `server` (`CvmServerRef`), `message` (`McpMessage`), optional `options` (`CvmRequestOptions`) | `McpMessage` or `null` | `cvm.request` / `cvm.request.result` |
 | `listTools` | `server` (`CvmServerRef`), optional `options` (`CvmRequestOptions`) | list of `McpTool` | wrapper over `request` |
 | `callTool` | `server` (`CvmServerRef`), `name` (text), optional `args` (`JsonObject`), optional `options` (`CvmRequestOptions`) | `McpToolResult` | wrapper over `request` |
@@ -65,10 +66,17 @@ Enumerations:
 | `pubkey` | text | yes | ContextVM server pubkey as 64 lowercase hexadecimal characters. |
 | `relays` | list of text | no | Relay hints for the server. |
 
+`CvmAuthorization` (fields carried directly in the success result):
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `expiresAt` | integer | yes | Signed event expiry in Unix seconds. |
+
 `CvmDiscoverQuery`:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| `pubkeys` | list of text | no | Exact server pubkeys, each 64 lowercase hexadecimal characters. Omit for unrestricted server selection. |
 | `search` | text | no | Search string. |
 | `kinds` | list of integer | no | Nonnegative announcement kinds to inspect; omitted means all supported announcement kinds. |
 | `relays` | list of text | no | Relay hints for discovery. |
@@ -84,6 +92,14 @@ Enumerations:
 | `description` | text | no | Human-readable server description. |
 | `capabilities` | list of text | no | MCP server capability names, such as `tools`, `resources`, or `prompts`; never tool names or common-schema hashes. Omit when unknown. |
 | `paymentRequired` | boolean | no | Advisory shell-derived pricing hint; see Payment handling. Omit when unknown. |
+| `authorization` | `CvmServerAuthorization` | no | Advertised authorization requirements. Omit when all fields are unknown. |
+
+`CvmServerAuthorization`:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `requirement` | `"required"` or `"optional"` | no | From CEP-75 `auth`. Required means at least one capability requires authorization. Optional means the server accepts authorization. |
+| `maxLifetimeSeconds` | integer | no | Positive lifetime advertised by `auth_max_lifetime`, in seconds. |
 
 `CvmRequestOptions`:
 
@@ -176,6 +192,13 @@ supplied in registry queries.
 shell. Sources MAY include configured relays, cached announcements, and curated
 lists. Discovery is not proof of reachability or permission to call a server.
 
+For a known server, call `discover({ pubkeys: [serverPubkey] })`. The shell
+MUST restrict results to the supplied keys across all discovery sources,
+including caches. Keys within the list are alternatives. Apply the other
+filters before applying `limit`. Return at most one record per matching key.
+An empty key list returns no servers. A malformed key returns
+`"invalid request"`. An unknown key contributes no record.
+
 The shell MUST honor supplied `kinds` and `limit` filters, including for cached
 results. An empty `kinds` list returns no servers; an unsupported kind returns
 `"unsupported kind"`, rather than silently broadening the search. `search` is a
@@ -189,6 +212,15 @@ capability names. It SHOULD resolve verified
 [CEP-17 relay lists](https://docs.contextvm.org/reference/ceps/cep-17/) when
 available, respecting their direction markers and local relay policy. Discovery
 relay locations alone do not establish a server's operational relay set.
+
+For each discovered server, the shell MUST expose known CEP-75 authorization
+metadata from verified public announcements signed by that server and selected
+by the query. Discovery MUST NOT require a session, consent, or an authenticated
+MCP list request. Omit missing or malformed claims independently. Missing
+`auth` leaves the requirement unknown even when other fields are present.
+
+Discovery grants no authority. A napplet that needs an operation's
+requirements at call time can inspect the server's MCP `-32044` error.
 
 ### Message handling
 
@@ -270,6 +302,81 @@ where sharing would let one napplet consume another's authorization or receive
 its messages. Sharing a relay connection does not authorize sharing that state.
 Closing a session MUST prevent its remaining authorization from being reused by
 another napplet, even if the server retains state after local closure.
+
+### Authorizing a session as the user
+
+`authorize(server)` asks the shell to authorize this endpoint's session transport
+key to act as the current user with the named server under [CEP-75 Transport
+Key Authorization (draft)](https://github.com/ContextVM/contextvm-docs/pull/61). The napplet MAY call it before initialization.
+On approval, the runtime MUST return `expiresAt` only after the session is ready
+to act as the user on that server. The napplet can then list or call tools
+under the server’s permissions and shell policy.
+
+For a new session, or one whose initialization required authorization, the
+runtime MUST present the grant on an encrypted MCP `initialize` request, verify
+the successful response, and send `notifications/initialized` before returning.
+For an already initialized session, it MUST present a new or renewed grant on
+an encrypted MCP `ping` and await the matching successful response. Both paths
+use the endpoint's transport key. Authorization MUST NOT dispatch or replay a
+napplet tool call.
+
+A legacy server can ignore the grant and still answer either request. Before
+reporting success the runtime MUST also have verified evidence that this server
+implements CEP-75, such as its signed `auth` advertisement or its authenticated
+CEP-75 authorization challenge. Evidence MAY come from the presenting exchange.
+If the runtime cannot establish support, it MUST return
+`"authorization unavailable"` and retire the presentation key. A rejected
+grant returns `"authorization denied"`. Closure, timeout, or handshake failure
+returns the corresponding session, timeout, or initialization error. An
+uncertain presentation MUST retire the key. Late replies MUST NOT restore it.
+
+The shell MUST show the requesting napplet, user identity, server pubkey,
+transport key, and expiry. It MUST explain that the key can act as the user
+on that server until expiry. The user MUST approve before the runtime requests
+a new signature.
+
+Descriptions SHOULD come from the server's verified advertisements. Existing
+payment and per-operation shell policy still apply. The shell MUST choose a
+short lifetime. The maximum is the advertised limit, or 86400 seconds when absent. Refusal returns
+`"authorization denied"`. The shell MUST NOT submit a replacement or prompt
+again without further user action. Declining a change leaves a still-valid
+binding in effect. The shell MUST serialize grant changes per session.
+Only identical pending requests MAY share approval.
+
+#### Signing and presenting the grant
+
+The runtime MUST reserve a transport key exclusive to this endpoint and server
+session. It MUST obtain and verify a CEP-75 event signed by the approved
+identity with the approved audience, transport key, and expiry. The signed event MUST contain only the requested
+`aud`, `cnf`, and `exp` tags. The runtime MUST discard a mismatched event
+and return `"authorization unavailable"`. It MUST keep
+the event private and present it only inside an encrypted CEP-75 request to
+that server. The napplet cannot supply a signing template or receive the signed event.
+If private signing or encrypted presentation is unavailable, `authorize` MUST
+fail with `"authorization unavailable"`.
+
+On first presentation, the runtime MUST serialize concurrent requests so only
+one carries the event. Once accepted, subsequent messages use the bound key.
+Before presentation, notifications and responses MUST NOT carry the event or
+be treated as proof of a binding. A repeated `authorize` MAY reuse an already accepted binding
+on a ready session for the same identity only while valid and when no fresh event is required.
+The runtime MUST serialize renewal with session traffic. If presentation of the replacement fails or its outcome is uncertain,
+the runtime MUST retire the key before dispatching further application calls.
+
+A server's `-32044` rejection requires a
+fresh event before retry. The runtime MUST surface the rejection to the caller
+(including during implicit initialization) and MUST NOT automatically prompt or
+replay the operation. The napplet MAY call `authorize` and resubmit the rejected
+request once. Raw requests preserve the structured MCP error.
+A second rejection MUST end that logical request.
+
+Expiry, session closure, endpoint destruction, or a change of user identity
+MUST discard the local grant and retire its key. Late signer results MUST NOT
+restore a closed session or install a grant after timeout or an identity
+change. Closing the session does not revoke a binding on the server. Registry
+tool results MUST NOT be reused across changes in session authorization or
+user identity. Cached capability lists are hints and MUST NOT authorize a call.
+A registry call uses only the selected provider's own session.
 
 ### Timeouts
 
@@ -402,6 +509,8 @@ schema caches are independent. A prohibited cache choice returns
 |------|-----------|----------------|
 | `cvm.discover` | napplet -> shell | `id`, `query?` |
 | `cvm.discover.result` | shell -> napplet | `id`, `servers?`, `error?` |
+| `cvm.authorize` | napplet -> shell | `id`, `server` |
+| `cvm.authorize.result` | shell -> napplet | `id`, `expiresAt?`, `error?` |
 | `cvm.request` | napplet -> shell | `id`, `server`, `message`, `options?` |
 | `cvm.request.result` | shell -> napplet | `id`, `message?`, `error?` |
 | `cvm.close` | napplet -> shell | `id`, `server` |
@@ -431,7 +540,7 @@ requests use complete values.
 
 **Discover servers:**
 ```
--> { "type": "cvm.discover", "id": "d1", "query": { "search": "relay", "limit": 5 } }
+-> { "type": "cvm.discover", "id": "d1", "query": { "pubkeys": ["65a334..."] } }
 <- {
      "type": "cvm.discover.result",
      "id": "d1",
@@ -440,7 +549,11 @@ requests use complete values.
          "pubkey": "65a334...",
          "relays": ["wss://relay.example.com"],
          "name": "RelayVM",
-         "description": "Relay intelligence exposed through MCP over Nostr"
+         "description": "Relay intelligence exposed through MCP over Nostr",
+         "authorization": {
+           "requirement": "required",
+           "maxLifetimeSeconds": 3600
+         }
        }
      ]
    }
@@ -576,6 +689,8 @@ and notification/response publication, whose result has only `type` and `id`.
 | `relay timeout` | Operation deadline expired. |
 | `initialization failed` | Required MCP initialization failed. |
 | `session closed` | The calling endpoint released the session while work was pending. |
+| `authorization denied` | User declined identity delegation or the server rejected the presented grant. |
+| `authorization unavailable` | Runtime cannot obtain or privately present a valid delegation. |
 | `payment required` | A payment gate cannot be fulfilled with available payment support or negotiation. |
 | `payment denied` | Request policy, allowance, or user decision disallows payment. |
 | `policy denied` | Shell ACL disallows the operation. |
@@ -613,6 +728,13 @@ These cases exercise the contract; they are not implementation test results.
 
 | Case | Required outcome |
 |------|------------------|
+| The cache contains A and B. A query supplies only B's pubkey and a limit of one. | Only B can be returned. A query for an unknown key returns an empty list. |
+| A server advertises a valid maximum lifetime without `auth`. | Discovery reports the lifetime, omits `requirement`, and opens no session. |
+| A authorizes before initialization while B targets the same server. | An approved grant returns its expiry. A completes authenticated initialization before success. B has a separate transport key. |
+| A authorizes an already initialized session. | Present the grant on a session ping. On success A can call a tool immediately. |
+| A legacy server ignores the grant and answers initialize successfully without evidence of CEP-75 support. | Return `authorization unavailable` and retire the key. |
+| The signer returns an extra claim or changes the approved expiry. | Discard the event before presentation and return `authorization unavailable`. |
+| A closes while the signer prompt is open. | The pending authorization returns `session closed`. Late approval cannot install a grant. |
 | A and B call the same server using MCP ID `1`; A closes. | A's pending call fails with `session closed`; B's call and events remain usable. |
 | A registers `onEvent` without an open session; B receives a server request. | A receives nothing. Only B can answer the request. |
 | A sends a notification, then answers a server request. | Neither awaits an MCP response; notification stays ID-less, response ID is preserved, each envelope receives one acknowledgment. |
@@ -662,3 +784,5 @@ These cases exercise the contract; they are not implementation test results.
 - `1873f7e` - Added a runtime registry facade for discovering CVM surfaces.
 - `69d6bbd` - Adopted injected-domain availability and linked the current upstream web binding.
 - `12ad986` - Scoped sessions, client identities, events, and payment authorization per napplet; defined MCP message completion, bounded timeouts, result errors, portable tool-hash registry selection, complete resource reads, discovery semantics, and conformance cases.
+- `75c0de` - Added shell-mediated CEP-75 session authorization, user-controlled scopes, binding and renewal rules, and discovery of authorization requirements by server pubkey.
+- `78ef443` - Aligned session authorization and discovery with base CEP-75. Moved scoped grants to a separate proposal.
