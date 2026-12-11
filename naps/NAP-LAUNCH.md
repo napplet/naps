@@ -170,3 +170,7 @@ continue it if that napplet closes.
 ## Implementations
 
 - (none yet)
+
+## Changelog
+
+- `bbf74dd` - Introduced NAP-LAUNCH: a napplet asks the shell to present one named napplet, and the user decides what happens.
