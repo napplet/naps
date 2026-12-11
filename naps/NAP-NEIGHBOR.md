@@ -213,17 +213,23 @@ outside this NAP.
 Optional. A runtime that carries napplet updates through neighborhoods lists
 `napplet-updates` in `info.features`. Napplets MUST work without it.
 
-An update is a newer manifest event, as [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)
-defines it, for a napplet slot. The runtime shares and gets updates
-proactively, with no napplet involved:
+An update is a manifest event that replaces the installed napplet's manifest:
+the same publisher, the same kind (`15129` or `35129`) and, for `35129`, the same
+`d` tag, with a higher `created_at`. Equal timestamps are ordered as
+[NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md) orders
+replaceable events. A snapshot (`5129`) is never updated.
+
+The runtime shares and gets updates proactively, with no napplet involved:
 
 | Direction | Runtime behavior |
 |-----------|------------------|
 | Share | After it installs a newer version of a napplet the user has installed, the runtime MAY publish that manifest event into neighborhoods as an ordinary neighborhood event. It MUST then make that version's files fetchable through those neighborhoods' addresses. It MUST NOT make other files fetchable this way. |
-| Get | On receiving, in a neighborhood, a manifest for a napplet the user has installed, newer than the installed one, the runtime MAY fetch its files through that neighborhood, verify them, and install it. Grants follow the runtime's usual rules for a new version. Once installed, it MAY share it onward. |
+| Get | On receiving, in a neighborhood, a manifest that is an update of a napplet the user has installed, the runtime MAY fetch its files through that neighborhood, verify them, and install it. Grants follow the runtime's usual rules for a new version. Once installed, it MAY share it onward. |
 
 - Sharing and getting are separate user choices per neighborhood. Neither is
   negotiated with peers.
+- An update may be shared into neighborhoods it did not arrive through. This is
+  an exception to segregation (see Shell Behavior).
 - A shared manifest travels like any neighborhood event. Peers that don't get
   updates still keep and pass it on by their own policy.
 - A napplet reads these manifests like any event in a neighborhood. An app
@@ -309,8 +315,10 @@ Result messages carry `error` on failure. Every other field is then undefined.
   domain sees every neighborhood the user carries, and the peers in those,
   under its own ids and addresses.
 - Revoking the `neighbor` grant, or leaving a neighborhood, MUST end the
-  napplet's subscriptions and requests bound to the affected addresses. They
-  end with the owning domain's close message and reason `"revoked"`.
+  napplet's work on the affected addresses. Subscriptions end with the owning
+  domain's close message and reason `"revoked"`. Other pending requests fail as
+  the owning domain defines, and the shell MUST NOT report success for them
+  afterwards. What already reached a peer cannot be taken back.
 
 **Identifiers**
 - `Neighborhood.id`, `Peer.id` and the addresses MUST be opaque and minted per
@@ -322,8 +330,11 @@ Result messages carry `error` on failure. Every other field is then undefined.
 
 **Addresses**
 - A runtime that offers `neighbor` and a consuming domain MUST accept, in that
-  domain, the addresses it minted for the calling napplet. It MUST refuse them
-  from any other napplet.
+  domain, the valid addresses it minted for the calling napplet. It MUST refuse
+  them from any other napplet.
+- An address is valid while the napplet holds the `neighbor` grant, the user
+  carries the neighborhood and, for a peer address, that peer carries it too.
+  The shell MUST check this on every use, not only when it mints the address.
 - A consuming domain that validates URLs (for example `relay` requiring
   `ws:`/`wss:`) MUST accept the `neighborhood:` scheme for addresses this
   runtime minted.
@@ -341,6 +352,9 @@ Result messages carry `error` on failure. Every other field is then undefined.
 - The shell MUST NOT, by its own action, make an event or blob received in one
   neighborhood available through another neighborhood's address, or through
   the user's own relays.
+- One exception: with `napplet-updates`, the manifest and files of a version the
+  runtime verified and installed MAY be shared into any neighborhood where the
+  user chose sharing. Nothing else received with it may.
 - The same event received in two neighborhoods is available through both.
 - Segregation bounds what the shell does on its own. It is not a privacy
   guarantee (see Security Considerations).
@@ -403,7 +417,7 @@ Result messages carry `error` on failure. Every other field is then undefined.
 
 ## Implementations
 
-- [Myco](https://github.com/Origami74/myco) (Android), planned.
+- [Myco](https://github.com/Origami74/myco) (Android).
 
 ## Changelog
 
