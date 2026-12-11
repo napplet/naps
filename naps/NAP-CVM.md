@@ -784,3 +784,4 @@ These cases exercise the contract; they are not implementation test results.
 - `69d6bbd` - Adopted injected-domain availability and linked the current upstream web binding.
 - `12ad986` - Scoped sessions, client identities, events, and payment authorization per napplet; defined MCP message completion, bounded timeouts, result errors, portable tool-hash registry selection, complete resource reads, discovery semantics, and conformance cases.
 - `75c0de` - Added shell-mediated CEP-75 session authorization, user-controlled scopes, binding and renewal rules, and discovery of authorization requirements by server pubkey.
+- `78ef443` - Aligned session authorization and discovery with base CEP-75. Moved scoped grants to a separate proposal.
