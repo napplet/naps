@@ -308,8 +308,9 @@ another napplet, even if the server retains state after local closure.
 `authorize(server)` asks the shell to authorize this endpoint's session transport
 key to act as the current user with the named server under [CEP-75 Transport
 Key Authorization (draft)](https://github.com/ContextVM/contextvm-docs/pull/61). The napplet MAY call it before initialization.
-Success returns the expiry once the session is ready to
-use under the user's delegation. The napplet can immediately list or call tools.
+On approval, the runtime MUST return `expiresAt` only after the session is ready
+to act as the user on that server. The napplet can then list or call tools
+under the server’s permissions and shell policy.
 
 For a new session, or one whose initialization required authorization, the
 runtime MUST present the grant on an encrypted MCP `initialize` request, verify
@@ -336,7 +337,7 @@ a new signature.
 
 Descriptions SHOULD come from the server's verified advertisements. Existing
 payment and per-operation shell policy still apply. The shell MUST choose a
-short lifetime within the advertised maximum, or 86400 seconds when absent. Refusal returns
+short lifetime. The maximum is the advertised limit, or 86400 seconds when absent. Refusal returns
 `"authorization denied"`. The shell MUST NOT submit a replacement or prompt
 again without further user action. Declining a change leaves a still-valid
 binding in effect. The shell MUST serialize grant changes per session.
