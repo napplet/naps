@@ -457,3 +457,4 @@ boundary. A projection defines how its authenticated endpoint is bound.
 - `9bb2c1c` - Made receiver-observed value equality under the projection's model the sole payload delivery rule.
 - `7aff1ef` - Required the binding to reject oversized topic emits before emission; the shell does not route an oversized `inc.emit`.
 - `b0cb301` - Applied channel limits per channel; broadcast delivers or closes each peer channel, never silently skips one, and is not atomic.
+- `c49881f` - Added optional shell endpoints as channel-only peers, and direct carriers for channels with a shell endpoint: established after authorization, contained in the binding, closable by the shell, with the wire and API unchanged.
