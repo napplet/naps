@@ -13,7 +13,7 @@ Inter-Napplet Communication
 
 ## Description
 
-NAP-INC lets napplets message each other through the runtime. Topics are loose publish/subscribe: the emitter does not know who, if anyone, receives. Channels are point-to-point connections to one peer endpoint, authorized once on open. The runtime routes every message and attests its sender. INC carries napplet-to-napplet messages only; the runtime offers its own capabilities through their own domains, never through INC topics.
+NAP-INC lets napplets message each other through the runtime. Topics are loose publish/subscribe: the emitter does not know who, if anyone, receives. Channels are point-to-point connections to one peer endpoint, authorized once on open. The runtime routes every message and attests its sender. Topics carry napplet-to-napplet messages only. A channel peer is a napplet endpoint or, where the runtime offers one, a [shell endpoint](#shell-endpoints). The runtime offers its own capabilities through their own domains, never through INC topics.
 
 ## API Surface
 
@@ -72,9 +72,11 @@ NAP-INC lets napplets message each other through the runtime. Topics are loose p
 `target`, `sender`, and `peer` are runtime-assigned endpoint identifiers. They
 are opaque text, unique to a live endpoint within the runtime, and MUST NOT be
 interpreted as a manifest `d` tag. The runtime MUST distinguish different
-publishers, manifests, and simultaneous instances. It MUST bind each identifier
-to the authenticated endpoint and its verified manifest and artifact, including
-root and snapshot manifests without a `d` tag. An identifier MUST NOT be reused
+publishers, manifests, and simultaneous instances. It MUST bind each napplet
+endpoint identifier to the authenticated endpoint and its verified manifest and
+artifact, including root and snapshot manifests without a `d` tag. A
+[shell endpoint](#shell-endpoints) identifier is bound to the runtime, which has
+no manifest or artifact. An identifier MUST NOT be reused
 for another endpoint during the runtime session. A channel remains bound to the
 endpoint authorized at open; a restart or replacement requires a new channel.
 
@@ -114,8 +116,8 @@ MUST use the explicit `payload` argument with a queryless topic.
 This transposition is part of the `emit` operation. Topic routing still uses
 exact equality over the resulting stable topic.
 
-**`channel.open(target)`** — Opens a point-to-point channel to a napplet
-identified by its endpoint identifier. The shell validates the target and checks ACL on open.
+**`channel.open(target)`** — Opens a point-to-point channel to the endpoint
+identified by `target`. The shell validates the target and checks ACL on open.
 The opener receives a `ChannelHandle`. The runtime enqueues the target's
 notification before it sends the opener's result (see
 [Channel management](#channel-management)). If the target is not found,
@@ -325,7 +327,7 @@ consume a topic itself instead of routing it to subscribers.
 
 - The shell MUST respond to `inc.channel.open` with `inc.channel.open.result` carrying the same `id`.
 - The shell MUST assign a `channelId` (opaque identifier) on successful channel open.
-- The shell MUST validate that the target endpoint identifier exists and has a live napplet endpoint before opening a channel.
+- The shell MUST validate that the target endpoint identifier exists and names a live napplet endpoint or shell endpoint before opening a channel.
 - The runtime MUST derive the opener endpoint identifier from its authenticated endpoint. The
   opener cannot set or override `peer` in `inc.channel.opened`.
 - The runtime MUST enqueue `inc.channel.opened` for the target before it sends a
@@ -358,6 +360,26 @@ consume a topic itself instead of routing it to subscribers.
 - The shell MAY enforce ACL checks on `inc.channel.open` (e.g., restrict which endpoint identifiers a napplet can open channels to).
 - The shell MAY impose a maximum number of concurrent channels per napplet.
 
+### Shell endpoints
+
+A shell endpoint is a channel peer that the shell owns instead of a napplet. An
+example is a mixer or clock that napplets stream to. It exchanges application
+data with napplets. Operations a NAP domain defines stay on that domain.
+
+- A runtime MAY host shell endpoints. Hosting none is conformant.
+- A shell endpoint's identifier is runtime-assigned, distinct from every other
+  endpoint identifier, and never reused, including after the endpoint is
+  disposed.
+- A shell endpoint uses channels only. It MUST NOT emit, subscribe to, or
+  receive topic messages.
+- Either side MAY open a channel. The shell MAY apply channel ACL to an open
+  that involves a shell endpoint, as to any other open. Napplets obtain a shell
+  endpoint's identifier the same way as any peer identifier.
+- Every channel rule above applies unchanged: ordering, limits, closure, list,
+  and broadcast. Disposing a shell endpoint destroys it: its napplet peers
+  receive `inc.channel.closed` with `reason: "peer destroyed"`.
+- The wire and API do not distinguish a shell endpoint peer from a napplet peer.
+
 ## Security Considerations
 
 Sender identity is runtime-enforced from the authenticated emitting endpoint.
@@ -379,6 +401,8 @@ boundary. A projection defines how its authenticated endpoint is bound.
   The runtime SHOULD rate-limit opens and bound buffers per napplet, under the
   limit rule in [Channel management](#channel-management).
 - Channel IDs are opaque. Napplets cannot enumerate or guess other channels' IDs. This prevents channel hijacking.
+- A shell endpoint is a peer, not a capability. Exposing a NAP-defined
+  capability through a shell endpoint bypasses that domain's policy.
 - `inc.channel.broadcast` reaches all open channel peers. Napplets SHOULD NOT send sensitive data via broadcast. For confidential communication, use a named channel with a specific target.
 
 ## Changelog
@@ -397,3 +421,4 @@ boundary. A projection defines how its authenticated endpoint is bound.
 - `9bb2c1c` - Made receiver-observed value equality under the projection's model the sole payload delivery rule.
 - `7aff1ef` - Required the binding to reject oversized topic emits before emission; the shell does not route an oversized `inc.emit`.
 - `b0cb301` - Applied channel limits per channel; broadcast delivers or closes each peer channel, never silently skips one, and is not atomic.
+- `809d401` - Added optional shell endpoints as channel-only peers: identifiers bound to the runtime and never reused, either side may open, every channel rule applies, and disposal closes channels with `peer destroyed`.
