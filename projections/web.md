@@ -43,6 +43,26 @@ are delivered by `postMessage`:
 <- { "type": "relay.publish.result", "id": "a1", "ok": true } // shell → napplet
 ```
 
+## Payload values
+
+| Concern | Web projection |
+|---------|----------------|
+| Value model | Structured-clone values. The binding MUST throw on any other value before sending. |
+| Transfer | `ArrayBuffer` only, on operations with exactly one recipient |
+| Excluded | `MessagePort` and every other transferable. A port is a carrier, not a value. |
+
+An operation with exactly one recipient MAY take a trailing `{ transfer }`
+option: `ArrayBuffer`s reachable from its payload. Listed buffers move instead of
+being copied. The sender's buffers detach after a successful send. The receiver
+gets an equal value and cannot tell a transfer from a copy.
+
+- The binding MUST reject, before sending, a transfer on an operation with more
+  than one recipient, and a buffer that is unreachable from the payload, listed
+  twice, or detached. A rejected send leaves every buffer attached.
+- The shell owns the buffers it receives. It SHOULD transfer them onward. It MUST
+  NOT deliver one buffer to two recipients.
+- A transferred buffer counts toward size limits at its `byteLength`.
+
 ## Convention URI binding
 
 A developer MAY pass
