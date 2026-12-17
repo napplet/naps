@@ -102,16 +102,27 @@ sandbox and network restrictions remain in force.
 |----------|-------------|
 | Domain availability | Presence of `window.napplet.worker`, injected before napplet scripts run. |
 | `info`, `create`, `post`, `terminate` | Asynchronous methods on that object; resolve to their contract result, or reject with `WorkerError`. Acknowledgments resolve without a value. |
-| `create(source)` | Source is a self-contained classic JavaScript worker program, passed as text. No URL argument, module imports, or external script loading. |
+| `create(source, options?)` | Source is a self-contained classic JavaScript worker program, passed as text. No URL argument, module imports, or external script loading. |
+| `send(workerId, data, { transfer }?)` | Synchronous; returns `undefined`. Throws on data outside the posture before sending. |
+| `post(workerId, data, { transfer }?)` | `transfer` is accepted only for `opaque` workers. |
 | Program receives data | Standard worker `message` event; input is `event.data`. |
-| Program sends data | Standard worker `postMessage(data)`; only `WorkerData` is accepted. |
+| Program sends data | Standard worker `postMessage(data, transfer?)`; only values of the worker's posture are accepted. |
 | Program closes | Standard worker `close()`; the binding reports `worker.closed` with reason `selfClosed`. |
 | `onEvent(handler)` | Receives the NAP's event record and returns a local unsubscribe function. |
-| Message size | UTF-8 byte length of compact JSON serialization of `data`, without an envelope. |
+| Message size | UTF-8 byte length of compact JSON serialization of `data`, without an envelope. For `opaque`, each `ArrayBuffer` counts at its `byteLength`, and a view counts at its buffer's. |
 
-The shell MUST validate both directions as `WorkerData`, despite the broader
-values accepted by browser structured cloning. Transfer lists, MessagePorts,
-ArrayBuffers, and SharedArrayBuffers are outside this draft. Serialization MUST
+The shell MUST validate both directions against the worker's posture, despite
+the broader values accepted by browser structured cloning.
+
+| Posture | Values | Transfer |
+|---------|--------|----------|
+| `json` | `WorkerData` | None |
+| `opaque` | `WorkerData`, plus `ArrayBuffer` and its views at any position | `ArrayBuffer`s reachable from `data`, each listed once and not detached |
+
+`MessagePort`, `SharedArrayBuffer`, and every other transferable are excluded in
+both postures. A transferred buffer detaches in the sender and the receiver gets
+an equal value. The shell owns buffers it receives and SHOULD transfer them
+onward. Serialization MUST
 NOT silently discard unsupported values or turn non-finite numbers into null.
 
 For each Worker, the runtime MUST install its receiver before running supplied
@@ -127,6 +138,20 @@ cross-context channels, and nested workers. Removing selected globals or
 rewriting supplied source alone is not a security boundary. The execution
 environment MUST enforce these restrictions independently of the program. A
 runtime unable to do so MUST leave `window.napplet.worker` absent.
+
+A candidate host is a shell-owned worker host: a `srcdoc` iframe with
+`sandbox="allow-scripts"`, whose shell-written document creates each worker from
+a `blob:` URL under a CSP of `connect-src 'none'` and `worker-src blob:`. A blob
+worker inherits that opaque origin and policy. Removing the host terminates its
+workers.
+
+- One host per owning endpoint. Workers of different endpoints MUST NOT share an
+  origin, or same-origin channels such as `BroadcastChannel` would link them.
+- The shell MAY hand its own worker host a `MessagePort` and carry worker
+  messages on it. That port MUST NOT reach the napplet.
+- The inherited `worker-src blob:` lets a worker create a nested worker. This
+  host does not prevent that on its own. A runtime using it MUST close that gap
+  or leave `window.napplet.worker` absent.
 
 Illustrative napplet-side use, with a listener installed before creation:
 
