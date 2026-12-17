@@ -43,6 +43,36 @@ are delivered by `postMessage`:
 <- { "type": "relay.publish.result", "id": "a1", "ok": true } // shell → napplet
 ```
 
+## Payload values
+
+NAPs that leave payloads to the projection's value model, such as
+[NAP-INC](../naps/NAP-INC.md#payloads), get this one on the web.
+
+**Base model.** A payload is a value the HTML structured clone algorithm
+accepts. The receiver gets the structured clone of the value sent. A value the
+algorithm rejects is excluded: the binding MUST throw before sending, and no
+recipient receives it.
+
+**Transfer on channels.** `ChannelHandle.emit` accepts an optional second
+argument, `{ transfer }`, a list of `ArrayBuffer`s reachable from `payload`.
+Transfer moves each listed buffer instead of copying it. The receiver still
+gets a value equal to the value sent. The sender's buffers are detached after a
+successful emit.
+
+| Rule | Requirement |
+|------|-------------|
+| Allowed objects | `ArrayBuffer` only. `MessagePort` and every other transferable are excluded: a transferred port is a carrier, not a value. |
+| Where | `inc.channel.emit` only. `inc.emit` and `inc.channel.broadcast` reach more than one recipient, so the binding MUST reject a transfer list there. |
+| Validation | Every listed buffer MUST be reachable from `payload`, listed once, and not detached. |
+| Rejection | The binding MUST throw on an excluded transfer before sending. The sender's buffers MUST stay attached and no message is sent. |
+| Size | A transferred buffer counts toward payload size limits at its `byteLength`. |
+
+The shell receives the transferred buffers as part of the payload. It owns them
+from then on, so it SHOULD transfer them again when it delivers the
+`inc.channel.event`, rather than copying them. It MUST NOT deliver a buffer to
+more than one recipient. Transfer is a delivery detail, so a receiver cannot
+tell a transferred payload from a copied one.
+
 ## Convention URI binding
 
 A developer MAY pass
