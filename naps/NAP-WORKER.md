@@ -290,3 +290,4 @@ remains data and MUST NOT be dispatched as a capability request.
 ## Changelog
 
 - `aa858e5` - Drafted dedicated worker creation, copied messaging, termination, ownership, limits, isolation, and the web projection binding.
+- `5e50b5b` - Added an `opaque` data posture as a shell-granted elevation the user may approve, fire-and-forget `send`, ArrayBuffer values and transfer in the web binding, and a candidate per-endpoint worker host.
