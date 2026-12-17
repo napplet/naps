@@ -45,33 +45,23 @@ are delivered by `postMessage`:
 
 ## Payload values
 
-NAPs that leave payloads to the projection's value model, such as
-[NAP-INC](../naps/NAP-INC.md#payloads), get this one on the web.
+| Concern | Web projection |
+|---------|----------------|
+| Value model | Structured-clone values. The binding MUST throw on any other value before sending. |
+| Transfer | `ArrayBuffer` only, on operations with exactly one recipient |
+| Excluded | `MessagePort` and every other transferable. A port is a carrier, not a value. |
 
-**Base model.** A payload is a value the HTML structured clone algorithm
-accepts. The receiver gets the structured clone of the value sent. A value the
-algorithm rejects is excluded: the binding MUST throw before sending, and no
-recipient receives it.
+An operation with exactly one recipient MAY take a trailing `{ transfer }`
+option: `ArrayBuffer`s reachable from its payload. Listed buffers move instead of
+being copied. The sender's buffers detach after a successful send. The receiver
+gets an equal value and cannot tell a transfer from a copy.
 
-**Transfer on channels.** `ChannelHandle.emit` accepts an optional second
-argument, `{ transfer }`, a list of `ArrayBuffer`s reachable from `payload`.
-Transfer moves each listed buffer instead of copying it. The receiver still
-gets a value equal to the value sent. The sender's buffers are detached after a
-successful emit.
-
-| Rule | Requirement |
-|------|-------------|
-| Allowed objects | `ArrayBuffer` only. `MessagePort` and every other transferable are excluded: a transferred port is a carrier, not a value. |
-| Where | `inc.channel.emit` only. `inc.emit` and `inc.channel.broadcast` reach more than one recipient, so the binding MUST reject a transfer list there. |
-| Validation | Every listed buffer MUST be reachable from `payload`, listed once, and not detached. |
-| Rejection | The binding MUST throw on an excluded transfer before sending. The sender's buffers MUST stay attached and no message is sent. |
-| Size | A transferred buffer counts toward payload size limits at its `byteLength`. |
-
-The shell receives the transferred buffers as part of the payload. It owns them
-from then on, so it SHOULD transfer them again when it delivers the
-`inc.channel.event`, rather than copying them. It MUST NOT deliver a buffer to
-more than one recipient. Transfer is a delivery detail, so a receiver cannot
-tell a transferred payload from a copied one.
+- The binding MUST reject, before sending, a transfer on an operation with more
+  than one recipient, and a buffer that is unreachable from the payload, listed
+  twice, or detached. A rejected send leaves every buffer attached.
+- The shell owns the buffers it receives. It SHOULD transfer them onward. It MUST
+  NOT deliver one buffer to two recipients.
+- A transferred buffer counts toward size limits at its `byteLength`.
 
 ## Convention URI binding
 
