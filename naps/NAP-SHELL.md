@@ -42,7 +42,7 @@ and after it.
 
 | Field | Required | Type | Notes |
 |-------|----------|------|-------|
-| `domains` | yes | list of text | Bare NAP domains exposed to this napplet at snapshot time. |
+| `domains` | yes | list of text | Point-in-time snapshot of the bare-domain set `domains()` reads live. |
 
 `ShellEnvironment` fields:
 
@@ -57,6 +57,9 @@ introduce operations outside their owning NAP contracts.
 
 `NappletManifest` is a signed napplet manifest event defined by
 [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303). Its schema is not redefined here.
+Any event valid under that definition is accepted, of any manifest kind. Where
+it is silent: a repeated domain counts once, a domain in both `R` and `O` is
+required only, and a value naming no domain the runtime can expose is unavailable.
 
 `ShellCompatibility` fields:
 
@@ -74,24 +77,38 @@ convenience operation does not make `shell` a dependency of domain discovery.
 
 **`domains()`** — Returns a fresh, duplicate-free list of bare domains currently
 exposed to the calling napplet. It is synchronous and local, MUST work before
-`shell.init`, and MUST agree with `supports(domain)`. Ordering is unspecified.
+`shell.init`, and MUST agree with `supports(domain)` for bare-domain arguments
+at the same instant. Ordering is unspecified. Domain discovery does not require it.
 
-**`check(manifest)`** — Assesses the target napplet's declared domain requirements.
+**`check(manifest)`** — Assesses the required (`R`) and optional (`O`) domains
+declared in the supplied manifest event.
 The runtime MUST validate the manifest and its signature, then assess its `R`
-and `O` domains using the same capability and policy rules used when loading
-that target, independently of the caller's exposed domains. Availability that
-cannot be determined or disclosed is unknown.
+and `O` domains independently of the calling napplet's exposed domains.
+A domain is known available only if the runtime can determine, under current
+shell policy, that it could expose that domain to the napplet described by
+the supplied manifest. Shell-wide support alone does not establish availability.
+A domain is known unavailable if the runtime can determine that it could not
+expose the domain to that napplet under current policy.
+If availability depends on unresolved user consent or a policy decision made
+only at load time, the runtime MUST treat that domain's availability as unknown.
+It MUST do the same if the determination cannot be disclosed.
 
-The result lists each known unavailable bare domain once in its corresponding list.
+`missingRequired` lists each declared required domain known to be unavailable,
+once. `missingOptional` does the same for declared optional domains. Absence
+from a missing list does not establish availability: the domain may be
+available or its availability may be unknown.
 `status` MUST be `incompatible` if any required domain is known unavailable;
 otherwise `compatible` if every required domain is known available, or `unknown`.
 Missing optional domains do not affect `status`; no required domains means
 `compatible`.
 
 The check MUST work without `shell.init`. It MUST NOT fetch artifacts, install,
-launch, request consent, or grant capabilities. A result describes current
-declared-domain compatibility, not successful launch. The runtime MUST recheck
-requirements at load time; artifact verification and user consent remain separate.
+launch, request consent, or grant capabilities. It is an optional preview of
+the load-time `R` check in [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303);
+neither discovery nor loading requires it. A result describes the supplied event
+under current policy, not a later manifest for the same identity or a promise of
+launch. The runtime MUST recheck requirements at load time; artifact verification
+and user consent remain separate.
 
 **`services`** — A read-only list from the delivered environment. It is empty
 until `shell.init` is received.
@@ -117,9 +134,12 @@ an `id`; the environment is delivered once per napplet endpoint lifecycle.
 | `shell.check` | napplet -> runtime | `id`, `manifest` |
 | `shell.check.result` | runtime -> napplet | `id`, `compatibility` or `error` |
 
-For each `shell.check` request from an authenticated endpoint with a text `id`,
-the runtime MUST reply to that endpoint with the same `id` and exactly one of
-`compatibility` (`ShellCompatibility`) or `error` (`text`).
+The runtime-provided binding generates each `id`: text, unique among that
+endpoint's outstanding checks. For each such `shell.check` from an authenticated
+endpoint, the runtime MUST reply to that endpoint with the same `id` and exactly
+one of `compatibility` (`ShellCompatibility`) or `error` (`text`). A request whose
+`id` is missing, not text, or already outstanding for that endpoint cannot be
+correlated and MUST NOT get a reply.
 
 `shell.ready` carries no identity or capability claims. The runtime obtains
 identity from the projection's already authenticated endpoint. `shell.init`
@@ -158,9 +178,15 @@ if (window.napplet.theme) {
 ### Error Handling
 
 A missing, malformed, or invalidly signed manifest MUST return `error`:
-`"invalid manifest"`. Other check failures return an explanatory `error`.
-An unavailable operation, timeout, or error MUST NOT be interpreted as
-incompatibility. Indeterminate assessments use `status: "unknown"`.
+`"invalid manifest"`. The runtime MAY enforce manifest-size and per-endpoint
+request limits before signature verification. A request refused by a limit, and
+any other check failure, still returns `error`.
+
+A runtime that does not implement `check` sends no reply. The operation fails,
+yielding no `ShellCompatibility`, when the result carries `error` or when no
+result arrives within a finite wait set by the binding. A failed or unavailable
+operation MUST NOT be interpreted as incompatibility. `status: "unknown"` is
+reserved for a completed, indeterminate assessment.
 
 The readiness exchange has no result envelope or `error` field. If the environment
 never arrives, a napplet MAY stop waiting under its own timeout policy. This
@@ -190,8 +216,10 @@ A napplet MUST NOT gate unrelated domain calls on `ready()` or `onReady`.
 - The readiness signal is untrusted input, not authentication or authorization.
 - Manifest capability declarations and environment snapshots are not grants.
   The runtime enforces per-napplet policy independently of discovery helpers.
-- Compatibility checks MUST NOT reveal another napplet's existing grants or
-  private state. Unavailable policy information MUST remain undisclosed.
+- A check discloses only `status` and bare domain names from the supplied event
+  whose unavailability shell policy permits disclosing. Neither the result nor
+  `error` text may reveal another napplet's grants, consent state, identity, or
+  policy reasons. A result MUST NOT change when only such private state changes.
 - Withholding `shell.init` MUST NOT serve as a substitute for enforcing policy
   on another domain. A runtime denies a domain through the projection's
   availability and enforcement mechanisms.
