@@ -29,8 +29,9 @@ enforce the isolation and lifecycle requirements below.
 | Operation | Parameters | Result | Wire |
 |-----------|------------|--------|------|
 | `info` | none | `WorkerLimits` | `worker.info` / `worker.info.result` |
-| `create` | `source` (text) | `WorkerHandle` | `worker.create` / `worker.create.result` |
-| `post` | `workerId` (text), `data` (`WorkerData`) | acknowledgment | `worker.post` / `worker.post.result` |
+| `create` | `source` (text), `options`? (`WorkerOptions`) | `WorkerHandle` | `worker.create` / `worker.create.result` |
+| `post` | `workerId` (text), `data` | acknowledgment | `worker.post` / `worker.post.result` |
+| `send` | `workerId` (text), `data` | none | `worker.send` |
 | `terminate` | `workerId` (text) | acknowledgment | `worker.terminate` / `worker.terminate.result` |
 | `onEvent` | handler for `WorkerEvent` | local unsubscribe function | receives `worker.message`, `worker.error`, `worker.closed` |
 
@@ -47,13 +48,20 @@ listeners and does not replay events to later listeners.
 |-------|----------|------|-------|
 | `maxWorkers` | yes | integer | Positive maximum live workers for this endpoint. |
 | `maxSourceBytes` | yes | integer | Positive maximum UTF-8 byte length of `source`. |
-| `maxMessageBytes` | yes | integer | Positive maximum encoded `WorkerData` size in either direction. |
+| `maxMessageBytes` | yes | integer | Positive maximum encoded message size in either direction. |
 | `maxQueuedMessages` | yes | integer | Positive maximum pending messages per worker, per direction. |
+| `opaque` | no | boolean | Whether the shell may grant the `opaque` posture. Absent means `false`. |
 
 Limits are a policy snapshot, not reserved capacity. The shell MAY apply lower
 available capacity due to aggregate resource use. It MUST enforce finite limits
 and MUST NOT silently truncate source or messages. A projection defines the
 message encoding used to measure `maxMessageBytes`.
+
+`WorkerOptions` fields:
+
+| Field | Required | Type | Notes |
+|-------|----------|------|-------|
+| `data` | no | text | Data posture: `"json"` (default) or `"opaque"`. See [Data posture](#data-posture). |
 
 `WorkerHandle` fields:
 
@@ -80,7 +88,7 @@ set before sending them. The shell MUST independently validate inbound data.
 |-------|----------|------|-------|
 | `type` | yes | text | `"worker.message"`, `"worker.error"`, or `"worker.closed"`. |
 | `workerId` | yes | text | Assigned from the runtime's worker ownership record. |
-| `data` | message only | `WorkerData` | Program output, passed as data without interpreting its contents. |
+| `data` | message only | posture value | Program output, passed as data without interpreting its contents. |
 | `error` | error only | `WorkerError` | Fatal execution or output failure. |
 | `reason` | closed only | text | `"terminated"`, `"selfClosed"`, `"failed"`, `"limitExceeded"`, or `"revoked"`. |
 
@@ -104,6 +112,22 @@ worker. The binding MUST expose the handle before dispatching those events.
 Programs that need application readiness signal it through ordinary output.
 Each call creates a separate worker; repeated source does not imply sharing.
 
+### Data posture
+
+A worker's posture is fixed at creation and governs `data` in both directions.
+
+| Posture | Values | Shell validation |
+|---------|--------|------------------|
+| `json` (default) | `WorkerData` | Validates every value. |
+| `opaque` | The projection's value model, with transfer where the projection allows it | Enforces the value model and size limits. Does not interpret content. |
+
+- `opaque` is an elevation. The shell grants it per worker by policy and MAY ask
+  the user first. Denial fails `create` with `NOT_ALLOWED` and leaves no worker
+  running.
+- `opaque` reduces what the shell can observe, not isolation. Ownership,
+  isolation, limits, and termination apply unchanged.
+- A binding MUST reject values outside the worker's posture before sending.
+
 ### Messaging
 
 `post` queues one copy of `data` for the worker. Success means acceptance into
@@ -115,6 +139,13 @@ emission order for output from each worker. There is no ordering across workers
 or between the two directions. Delivery is at most once. The shell MUST NOT
 automatically retry or restart workers. Closing a worker MAY discard pending
 messages; an acknowledgment is not a guarantee of processing before closure.
+
+`send` is `post` without a result. It suits high-rate streams, where a result per
+message doubles traffic. A `send` the shell cannot accept fails the worker: emit
+`worker.error`, then `worker.closed` with reason `failed` for invalid data or
+`limitExceeded` for a full queue or oversized data. A `send` to a closed or
+unknown identifier is ignored. Ordering is shared: `post` and `send` to one
+worker keep acceptance order together.
 
 When the inbound queue is full, `post` fails with `LIMIT_EXCEEDED`. Invalid or
 oversized worker output, or a full outbound queue, MUST fail the worker: emit
@@ -148,8 +179,8 @@ wins and later termination requests acknowledge the already closed worker.
 
 ## Wire Protocol
 
-Requests carry a non-empty text `id`, unique among that endpoint's outstanding
-requests. Each recognized, valid request receives exactly one corresponding
+Requests other than `worker.send` carry a non-empty text `id`, unique among that
+endpoint's outstanding requests. Each recognized, valid request receives exactly one corresponding
 result with the same `id` while the endpoint remains reachable. Results carry
 `ok` (boolean). Success includes the fields below; failure includes only
 `error` (`WorkerError`) in addition to `type`, `id`, and `ok: false`.
@@ -158,10 +189,11 @@ result with the same `id` while the endpoint remains reachable. Results carry
 |------|-----------|----------------|
 | `worker.info` | napplet -> shell | `id` |
 | `worker.info.result` | shell -> napplet | `id`, `ok`, `limits` (`WorkerLimits`) on success |
-| `worker.create` | napplet -> shell | `id`, `source` (text) |
+| `worker.create` | napplet -> shell | `id`, `source` (text), `options`? (`WorkerOptions`) |
 | `worker.create.result` | shell -> napplet | `id`, `ok`, `workerId` on success |
 | `worker.post` | napplet -> shell | `id`, `workerId`, `data` |
 | `worker.post.result` | shell -> napplet | `id`, `ok` |
+| `worker.send` | napplet -> shell | `workerId`, `data` |
 | `worker.terminate` | napplet -> shell | `id`, `workerId` |
 | `worker.terminate.result` | shell -> napplet | `id`, `ok` |
 | `worker.message` | shell -> napplet | `workerId`, `data` |
@@ -184,12 +216,21 @@ After creating a worker, a napplet exchanges application data and terminates it:
 { "type": "worker.terminate.result", "id": "t1", "ok": true }
 ```
 
+An `opaque` worker streams with `send`; the projection carries binary values:
+
+```json
+{ "type": "worker.create", "id": "c2", "source": "…", "options": { "data": "opaque" } }
+{ "type": "worker.create.result", "id": "c2", "ok": true, "workerId": "w2" }
+{ "type": "worker.send", "workerId": "w2", "data": { "t0": 0, "frames": 512 } }
+{ "type": "worker.message", "workerId": "w2", "data": { "t0": 0, "pcm": "<binary>" } }
+```
+
 ### Error Handling
 
 | Code | Meaning |
 |------|---------|
-| `INVALID_REQUEST` | Malformed fields, empty source, or data outside `WorkerData`. |
-| `NOT_ALLOWED` | Shell policy denies the operation. |
+| `INVALID_REQUEST` | Malformed fields, empty source, unknown posture, or data outside the worker's posture. |
+| `NOT_ALLOWED` | Shell policy or the user denies the operation, including the `opaque` posture. |
 | `NOT_FOUND` | Worker identifier was never issued to this endpoint. |
 | `WORKER_CLOSED` | Posting to a worker that has closed. |
 | `LIMIT_EXCEEDED` | Source, message, queue, worker count, or execution budget exceeded. |
@@ -198,8 +239,8 @@ After creating a worker, a napplet exchanges application data and terminates it:
 | `INTERNAL_ERROR` | Runtime failure that does not fit a more specific code. |
 
 Recognized malformed requests with a usable `id` receive `INVALID_REQUEST`.
-Requests without a usable `id` and unrecognized message types are silently
-ignored. These rules do not override projection authentication requirements.
+Requests other than `worker.send` without a usable `id`, and unrecognized
+message types, are silently ignored. These rules do not override projection authentication requirements.
 Error messages MUST NOT expose shell secrets, another endpoint's data, or
 internal resource locations. A napplet MUST branch on `code`, not `message`.
 
@@ -237,6 +278,11 @@ code to act as a different napplet. The shell MUST enforce isolation against
 malicious source, including attempts to create nested execution contexts or
 bypass message and resource limits.
 
+**`opaque` trades observability for throughput.** The shell can no longer read
+what a napplet and its worker exchange. It still bounds how much, and it still
+controls who: the worker talks only to its owner. Output from an `opaque` worker
+remains data and MUST NOT be dispatched as a capability request.
+
 ## Implementations
 
 - None yet.
@@ -244,3 +290,4 @@ bypass message and resource limits.
 ## Changelog
 
 - `aa858e5` - Drafted dedicated worker creation, copied messaging, termination, ownership, limits, isolation, and the web projection binding.
+- `5e50b5b` - Added an `opaque` data posture as a shell-granted elevation the user may approve, fire-and-forget `send`, ArrayBuffer values and transfer in the web binding, and a candidate per-endpoint worker host.
