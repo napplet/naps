@@ -91,13 +91,13 @@ same contract everywhere; only the host idiom changes.
 |------------|--------|------|
 | **Web** — iframes + `postMessage`, injected domains and URI-to-payload binding on `window.napplet.*` | In use | [projections/web.md](projections/web.md) ([NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)) |
 | Native (OS process + IPC/FFI) | Possible | — |
-| **WASM Web** — standalone module, mediated imports and an optional guest-drawn surface | Experimental draft | [projections/wasm-web.md](projections/wasm-web.md) |
+| **WASM** — standalone module, mediated imports and an optional guest-drawn surface | Experimental draft | [projections/wasm.md](projections/wasm.md) |
 
 ## How it works
 
 **Discovery.** A napplet checks domain availability through its projection.
 To find `relay`, it checks for `window.napplet.relay` under the [web projection](projections/web.md)
-or calls `has` with the name `relay` under the [WASM Web projection](projections/wasm-web.md).
+or calls `has` with the name `relay` under the [WASM projection](projections/wasm.md).
 Discovery requires no `shell` domain or handshake.
 
 Both manifests declare required domains with `R` tags and optional integrations

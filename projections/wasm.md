@@ -1,5 +1,5 @@
-WASM Web projection
-===================
+WASM projection
+===============
 
 `draft` · experimental · `napplet-wasm/1`
 
@@ -9,10 +9,10 @@ messages through a small application binary interface (ABI), and optionally
 presents pixels drawn by the guest. The shell mediates every capability.
 Existing shells can reuse their domain handlers, policy and routing.
 
-This draft selects a browser binding from the
-[WASM design research](https://github.com/napplet/naps/pull/132). Browsers
-can instantiate core WebAssembly directly. Each NAP keeps its own message
-schemas and authorization rules.
+This draft builds on the [WASM design research](https://github.com/napplet/naps/pull/132).
+The same module, manifest and ABI work on native and Web hosts. Each NAP
+keeps its own message schemas and authorization rules. A host supporting
+only headless guests can implement the projection without a display system.
 
 ## Artifact and identity
 
@@ -78,10 +78,12 @@ gate boot or other domains on the exchange.
 
 ## Module and memory
 
-The runtime MUST isolate each guest in an independently terminable worker.
-It supplies only the imports below. The guest has no accompanying script,
-ambient browser objects, filesystem, network, signing keys or wallet credentials.
-The runtime owns the worker code, clocks, input routing and execution limits.
+The runtime MUST isolate each instance and enforce startup and per-delivery
+deadlines. It MUST be able to stop a noncooperative guest independently,
+for example by interrupting its engine or terminating its process. It supplies
+only the imports below. The guest has no accompanying script, ambient host
+objects, filesystem, network, signing keys or wallet credentials. The runtime
+owns clocks, input routing and execution limits.
 
 The guest MUST be a valid [core WebAssembly module](https://webassembly.github.io/spec/core/syntax/modules.html)
 (binary version 1) without a start section. Its type section permits only
@@ -144,7 +146,8 @@ enqueue order per endpoint.
 | `1` | One NAP envelope from the runtime |
 | `2` | One local surface event, only for `rgba8` |
 
-`time` is monotonic milliseconds on one clock for the instance. `unixMs` is
+`time` is monotonic milliseconds from a fixed, host-chosen origin shared by
+boot and all surface events for that instance. `unixMs` is the wall clock in
 milliseconds since the Unix epoch at boot. A headless guest receives
 `width = height = 0` and `scale = 1`.
 
@@ -164,7 +167,7 @@ UTF-8, duplicate keys and values outside the table return `2`.
 | Text | UTF-8, preserving every scalar including an initial byte order mark |
 | List | Ordered array of supported values |
 | Record | Unordered map with unique text keys, compared exactly without normalization |
-| Bytes | Untagged byte string, exposed as `ArrayBuffer` in a browser |
+| Bytes | Untagged byte string, distinct from a typed array |
 | Typed array | [RFC 8746](https://www.rfc-editor.org/rfc/rfc8746.html) tag over a byte string as below |
 
 Typed arrays use tags `64` (unsigned 8), `68` (clamped unsigned 8), `72`
@@ -202,35 +205,39 @@ and per-channel closure with a reason when limits prevent delivery.
 ## Guest-drawn surface
 
 The guest decides layout, styling, text, controls and animation. The runtime
-confines drawing to the assigned viewport. Neither the host DOM nor external
-displays are available through this binding.
+confines drawing to the assigned viewport and mediates input and accessibility.
 
-`width` and `height` are integer physical pixels, each 1–4,096 and at most
-4,194,304 pixels in area. `scale` is the positive effective number of physical
-pixels per CSS pixel. A hidden viewport may start at 1 × 1. `present` submits
-exactly `4 × width × height` bytes of tightly packed, unpremultiplied sRGB
-RGBA8, left to right from the top left, row by row. The same size bounds
-apply to frames. Invalid dimensions return `2`. The runtime fits the frame to
-the entire viewport. It MAY coalesce paints or limit the guest to one frame
+`width` and `height` are integer viewport dimensions in pixels, each 1–4,096
+and at most 4,194,304 pixels in area. `scale` is the positive number of
+viewport pixels per logical layout unit, 1 for an unscaled raster. A hidden
+viewport may start at 1 × 1. The runtime sends `resize` when dimensions or
+scale change.
+
+`present` submits exactly `4 × width × height` bytes of tightly packed,
+unpremultiplied sRGB RGBA8, left to right from the top left, row by row.
+The same size bounds apply to frames. Invalid dimensions return `2`.
+The runtime fits the frame to the entire viewport. It MAY coalesce paints
+or limit the guest to one frame
 per delivery (additional submissions return `3`). It MUST coalesce outstanding
 frame requests into one future `frame` event. It MAY pause animation while
 hidden.
 
 `ui` replaces the entire record below. Unknown fields, malformed records and
 out-of-range values return `2` without changing the prior record. Labels and
-IDs are nonblank plain text. The runtime MUST treat them as data.
+IDs are nonblank plain text. The runtime MUST treat them as data and expose
+the name and ordered actions through the host's accessibility facilities.
 
 | Optional field | Meaning when present | Default |
 |----------------|----------------------|---------|
 | `label` | Accessible name, at most 1,024 UTF-8 bytes | Shell label |
 | `cursor` | `default`, `pointer`, `crosshair`, `text`, `grab`, `grabbing`, `ew-resize` or `ns-resize` | `default` |
 | `textInput` | Boolean enabling text input and composition | false |
-| `actions` | Up to 128 native buttons in list order, each with a unique text `id` (at most 128 UTF-8 bytes), `label` as above and optional boolean `disabled` (default false) | Empty list |
+| `actions` | Up to 128 button actions in list order, each with a unique text `id` (at most 128 UTF-8 bytes), `label` as above and optional boolean `disabled` (default false) | Empty list |
 
 Surface events are maps with text `type`, numeric `time` and the fields below.
 Modifiers are the booleans `altKey`, `ctrlKey`, `metaKey` and `shiftKey`.
 Coordinates `x` and `y` use viewport pixels from its top left, even when the
-frame resolution differs. Other input fields have their browser event meanings.
+frame resolution differs. Positive axes point right and down.
 
 | Type | Additional fields |
 |------|-------------------|
@@ -242,6 +249,16 @@ frame resolution differs. Other input fields have their browser event meanings.
 | `composition` | `text` (transient composition update) |
 | `text` | `text` (committed insertion, delivered once) |
 | `action` | `id` of the enabled button the user activated |
+
+Hosts translate platform input to common values.
+
+- Use [Pointer Events](https://www.w3.org/TR/pointerevents3/) identifiers,
+  device types, changed button, pressed-button mask and pressure (0–1).
+- Wheel deltas are signed numbers. `deltaMode` selects logical units (0),
+  lines (1) or pages (2).
+- Use [key](https://www.w3.org/TR/uievents-key/) text for the logical key and
+  [code](https://www.w3.org/TR/uievents-code/) text for the physical position.
+  `repeat` is a boolean. Text insertion travels separately.
 
 The shell MUST restrict pointer and wheel events to the assigned surface
 and its captured pointers. Only the focused guest receives keyboard and text
@@ -263,6 +280,17 @@ queues, subscriptions and handles, notify peers under their contracts and
 discard late completions for this endpoint. Cleanup MUST work without a guest
 callback. Accepted work with an independent lifetime, such as an accepted
 intent, survives source termination.
+
+## Web reference binding
+
+On the Web, the runtime MUST run each guest in a dedicated, terminable worker.
+The runtime owns the worker code. For `rgba8`, the shell owns a canvas per
+instance. It maps one logical unit to one CSS pixel, routes focused input,
+exposes actions as accessible buttons and schedules requested frames with
+the display clock.
+The guest has no access to the DOM or browser APIs. The binding represents
+untagged bytes as `ArrayBuffer` and typed arrays by their corresponding views.
+Other hosts map these same values and services to their own APIs.
 
 ## Interoperability example
 
