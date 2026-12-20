@@ -29,7 +29,7 @@ contracts.
 | Term | Meaning |
 |------|---------|
 | **Seam** | The boundary between a napplet and its runtime — what's offered, and how it's asked for. Transport-agnostic. |
-| **Napplet** | A Nostr applet: a small, single-purpose app. Described by a [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) manifest. |
+| **Napplet** | A small, single-purpose Nostr applet with a manifest for its [projection](#projections). |
 | **Runtime** (shell) | The host that composes napplets and provides their capabilities. |
 | **NAP** | One capability contract in the seam — operations, message schema, error model, and trust boundary. Never the delivery mechanism. |
 | **Domain** | A capability's short name (`relay`, `intent`); how a NAP is referenced and discovered. |
@@ -45,12 +45,11 @@ widget, a feed viewer, a profile editor, and a relay manager are four napplets,
 not one app with four tabs. **The runtime composes napplets; napplets do not
 compose themselves.**
 
-A napplet is described and distributed as a
-[NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) manifest: a signed
-snapshot, root, or named napplet event describing a
-self-contained artifact and its advertised capabilities. The runtime verifies
-the artifact against the manifest before running it. See the upstream manifest
-and identity rules; a `d` tag alone is not a publisher-scoped identity.
+A distributed napplet has a signed manifest describing a self-contained
+artifact and its advertised capabilities. Its [projection](#projections)
+specifies the manifest and identity rules. The runtime verifies both the
+manifest and the artifact before execution. A `d` tag alone cannot identify
+a publisher.
 
 ## What is a NAP?
 
@@ -92,25 +91,18 @@ same contract everywhere; only the host idiom changes.
 |------------|--------|------|
 | **Web** — iframes + `postMessage`, injected domains and URI-to-payload binding on `window.napplet.*` | In use | [projections/web.md](projections/web.md) ([NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)) |
 | Native (OS process + IPC/FFI) | Possible | — |
-| WASM (host imports) | Possible | — |
-
-The web projection is the only implementation today, and the specs are written
-against it — but the contracts are shaped so they need not stay web-only.
+| **WASM Web** — standalone module, mediated imports and an optional guest-drawn surface | Experimental draft | [projections/wasm-web.md](projections/wasm-web.md) |
 
 ## How it works
 
-The mechanics below live at the seam and are described projection-neutrally; the
-[web projection](projections/web.md) shows how each is realized in the browser.
-
 **Discovery.** A napplet checks domain availability through its projection.
-In the [web projection](projections/web.md), the presence of
-`window.napplet.relay` means the runtime exposes `relay`. Discovery requires no
-`shell` domain or handshake.
+To find `relay`, it checks for `window.napplet.relay` under the [web projection](projections/web.md)
+or calls `has` with the name `relay` under the [WASM Web projection](projections/wasm-web.md).
+Discovery requires no `shell` domain or handshake.
 
-A [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) manifest declares required domains
-with `R` tags and optional integrations with `O` tags. These are declarations,
-not grants. The runtime checks the complete required set before loading; missing
-optional domains alone do not prevent loading.
+Both manifests declare required domains with `R` tags and optional integrations
+with `O` tags. Declarations grant no permissions. The runtime checks the complete
+required set before loading. Missing optional domains alone do not prevent loading.
 
 **Request / result.** Messages are objects with a `type` discriminant in
 `domain.action` form. Request/result pairs correlate by `id`; fire-and-forget
