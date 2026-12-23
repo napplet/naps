@@ -9,6 +9,7 @@ Clocked dataflow
 **NAP ID:** NAP-FLOW
 **Domain:** `flow`
 **Web binding ([NIP-5D](https://github.com/nostr-protocol/nips/pull/2303), informational):** `window.napplet.flow`. Domain presence signals availability.
+**Web projection prerequisite:** [Payload values and single-recipient buffer transfer (napplet/naps#166)](https://github.com/napplet/naps/pull/166).
 
 ## Description
 
@@ -18,6 +19,8 @@ returns a result for that interval. A shell can feed that result into the next
 processor, keep several intervals in progress or retire work it no longer
 needs. Each flow has one processor. The shell selects it under user policy.
 The format defines what a processor does with its input and output.
+Processing is local to the shell and the bound napplet. Once the napplet
+is available, a flow works offline.
 
 ## API Surface
 
@@ -29,12 +32,12 @@ It returns a way to stop that listener without closing the flow.
 | --- | --- | --- | --- |
 | `onOpened` | listener for a `FlowHandle` | unsubscribe | `flow.opened` |
 | `FlowHandle.onPull` | listener for a `Pull` | unsubscribe | `flow.pull` |
-| `FlowHandle.reply` | `id` (text), `payload` (any) | none | `flow.pull.result` |
-| `FlowHandle.fail` | `id` (text), `error` (text) | none | `flow.pull.result` |
+| `FlowHandle.reply` | `id` (text), `payload` (`FlowValue`), optional `Transfer` | accepted (boolean) | `flow.pull.result` |
+| `FlowHandle.fail` | `id` (text), `error` (text) | accepted (boolean) | `flow.pull.result` |
 | `FlowHandle.onCancel` | listener for a `Cancellation` | unsubscribe | `flow.cancel` |
-| `FlowHandle.signal` | `payload` (any) | none | `flow.signal` |
-| `FlowHandle.onSignal` | listener for a payload | unsubscribe | `flow.signal` |
-| `FlowHandle.close` | none | none | `flow.close` |
+| `FlowHandle.signal` | `payload` (`FlowValue`), optional `Transfer` | accepted (boolean) | `flow.signal` |
+| `FlowHandle.onSignal` | listener for a `FlowValue` | unsubscribe | `flow.signal` |
+| `FlowHandle.close` | none | accepted (boolean) | `flow.close` |
 | `FlowHandle.onClosed` | listener for a `CloseReason` | unsubscribe | `flow.closed` |
 
 ### Schemas
@@ -51,7 +54,6 @@ All identifiers are nonempty text compared exactly. Integers are at most
 | `format` | yes | text | Nonempty, case-sensitive name of a format agreed by the shell and processor. |
 | `ticksPerSecond` | yes | integer | Positive number of ticks in one second of the processing timeline. |
 | `capacity` | yes | integer | Positive maximum number of outstanding pulls on this flow. |
-| `values` | no | `"json"` or `"binary"` | Payload value model. The handle exposes the resolved value, defaulting to `"json"`. |
 
 **Pull**
 
@@ -60,7 +62,7 @@ All identifiers are nonempty text compared exactly. Integers are at most
 | `id` | yes | text | Assigned by the shell. Never reused within this flow. |
 | `start` | yes | integer | First tick, at least zero. |
 | `length` | yes | integer | Positive number of ticks. The exclusive end `start + length` must also fit. |
-| `payload` | yes | any | Input for the interval. Use `null` for no input. |
+| `payload` | yes | `FlowValue` | Input for the interval. Use `null` for no input. |
 
 An interval is a position on the format's timeline. It does not specify a
 wall-clock deadline. Intervals may repeat or overlap. Requests for the same
@@ -71,7 +73,7 @@ interval have distinct identifiers.
 | Field | Required | Type | Notes |
 | --- | --- | --- | --- |
 | `id` | yes | text | From the pull being answered. |
-| `payload` | on success | any | Output for that pull, including an explicit `null` when appropriate. |
+| `payload` | on success | `FlowValue` | Output for that pull, including an explicit `null` when appropriate. |
 | `error` | on failure | text | Nonempty description safe for the recipient. |
 
 **Cancellation**
@@ -98,25 +100,39 @@ Its name grants no authority and requires no discovery operation. A processor
 that cannot handle the offered format or clock SHOULD close the flow before
 processing work. A change to the descriptor requires a fresh flow.
 
-- `"json"` supports null, booleans, text, finite numbers, lists and maps
-  keyed by text, recursively. Maps with missing fields differ from maps
-  containing nulls. Lists are dense. Cycles are excluded.
-- `"binary"` additionally supports finite octet buffers and numeric views of
-  them. Both ends and the projection MUST support this model for the chosen
-  format before the shell selects it. Numeric views hold signed or unsigned integers or floating-point values.
-  A view retains its numeric type, byte
-  offset, length and backing bytes. Views of the same buffer in a payload
-  retain that relationship. Count each distinct backing buffer at its full
-  size once per payload when applying byte limits.
-- A successful handoff MUST preserve the value at send time, including
-  floating-point bit patterns inside buffers. Later writes cannot affect the
-  recipient. A projection may move an explicitly relinquished buffer to its
-  sole recipient. A refused move MUST leave ownership with the sender.
-  Shared mutable memory and transferable capabilities are excluded.
+**FlowValue**
 
-The portable model is JSON. A projection that cannot carry the requested
-values MUST refuse that format. It MUST NOT silently convert binary data to
-text, numeric properties or a lower precision representation.
+A payload is one of the following values. Records and lists may contain any
+of these values recursively. An absent field differs from a field set to null.
+
+- Null, a boolean, text or a finite number.
+- A dense list or a plain record keyed by text.
+- A fixed-length octet buffer or a numeric view of one. A numeric view holds
+  signed or unsigned integers or floating-point values.
+
+Every binding MUST support the full set, including binary values. Cycles,
+shared mutable storage, nonnumeric views and capabilities are excluded.
+Repeated references are allowed. A handoff MUST preserve their identity
+within the payload, each view's numeric type, byte offset and length, and
+all backing bytes, including floating-point bit patterns. A binding MUST NOT
+substitute text, numeric properties or lower precision data for a binary value.
+Byte limits count each distinct backing buffer at its full size once per payload.
+
+**Transfer**
+
+For pulls, replies and signals in either direction, a binding MUST let the
+sender transfer ownership of selected buffers to the sole recipient. The
+sender may supply a local list of buffers to move. The list is never a wire
+field. Each entry MUST be a distinct, attached buffer reachable from the
+payload, directly or through a view. The binding MUST validate the whole
+operation before moving any buffer.
+
+By default the recipient gets a snapshot at send time. For a successful
+transfer the sender loses access to the listed buffers at handoff. The
+recipient sees the same value either way. Later writes cannot change the
+recipient's copy. Local refusal, including lack of capacity, leaves every
+buffer with the sender. Cancellation after handoff does not restore ownership.
+The Web binding depends on the [Web projection's proposed payload and transfer rules](https://github.com/napplet/naps/pull/166).
 
 ## Wire Protocol
 
@@ -129,7 +145,7 @@ besides `type`. A named record in the table contributes its fields directly.
 | `flow.pull` | shell → napplet | `flowId`, `Pull` |
 | `flow.pull.result` | napplet → shell | `flowId`, `Result` |
 | `flow.cancel` | shell → napplet | `flowId`, `Cancellation` |
-| `flow.signal` | either direction | `flowId`, required `payload` |
+| `flow.signal` | either direction | `flowId`, required `payload` (`FlowValue`) |
 | `flow.close` | napplet → shell | `flowId` |
 | `flow.closed` | shell → napplet | `flowId`, `reason` (`CloseReason`) |
 
@@ -169,10 +185,12 @@ instead terminates the flow with `reason` equal to `"invalid"`.
 ### Error Handling
 
 A binding MUST reject a locally invalid operation before emission. Examples
-include a zero length, an excluded value, and a second reply to the same
-pull. Such a rejection leaves outstanding work unchanged. A valid failure
-result ends only the matching pull. Local acceptance of a send does not
-confirm receipt or processing.
+include a zero length, an excluded value, an invalid transfer list and a
+second reply to the same pull. Rejection leaves outstanding work unchanged.
+A sender reports local acceptance only. A refusal returns false for a boolean
+operation unless the projection raises an error for invalid input. Acceptance
+does not confirm receipt or processing. A valid failure result ends only the
+matching pull.
 
 The receiver MUST discard unbound sources and
 unknown or ended flows. The shell MUST ignore a result with a well-formed
@@ -182,6 +200,11 @@ or result with both or neither outcome terminates the flow as `"invalid"`.
 An unknown cancellation is harmless. No error reveals another session.
 
 ## Shell Behavior
+
+The shell MUST perform all flow operations locally. It MUST NOT make a
+network request to open, process, route or close a flow. A format name or
+payload cannot trigger a lookup, a fetch or a relay publication. Acquiring
+the napplet or its inputs under separate authority is outside this contract.
 
 1. **Open.** The shell MUST bind a flow to one live, authorized napplet
    session. It MUST deliver `flow.opened` before any work or signals.
@@ -228,7 +251,8 @@ policy on opening and withdraw access on revocation.
 The consumer validates the meaning of every result before using it. The
 runtime MUST NOT take routing or authority from processor data. A view can
 expose its entire backing buffer. Senders MUST isolate any bytes the recipient
-is not authorized to see. A flow conveys no signing, storage or network access.
+is not authorized to see. A flow conveys no signing, storage or network
+access. The shell MUST NOT act as a network proxy for a processor.
 
 ## Implementations
 
