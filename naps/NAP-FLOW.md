@@ -261,3 +261,4 @@ No released implementation is claimed for this draft.
 ## Changelog
 
 - `321615c` - Define shell-driven interval requests, bounded outstanding work, cancellation, control signals and session-scoped closure.
+- `4d9bccf` - Require offline operation, binary payloads and single-recipient buffer transfer. Make napplet/naps#166 a prerequisite for the Web projection.
