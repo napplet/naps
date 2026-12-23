@@ -288,3 +288,4 @@ No released implementation is claimed for this draft.
 - `321615c` - Define shell-driven interval requests, bounded outstanding work, cancellation, control signals and session-scoped closure.
 - `4d9bccf` - Require offline operation, binary payloads and single-recipient buffer transfer. Make napplet/naps#166 a prerequisite for the Web projection.
 - `04af0ec` - Require isolation from networking and signer services even when the session holds other grants. Describe local observability.
+- `42d70d6` - Keep each envelope on its bound flow. Clarify chaining and the pending NIP-5D wire format change.
