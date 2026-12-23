@@ -132,12 +132,21 @@ transfer the sender loses access to the listed buffers at handoff. The
 recipient sees the same value either way. Later writes cannot change the
 recipient's copy. Local refusal, including lack of capacity, leaves every
 buffer with the sender. Cancellation after handoff does not restore ownership.
-The Web binding depends on the [Web projection's proposed payload and transfer rules](https://github.com/napplet/naps/pull/166).
+The Web binding depends on the [proposed Web payload and transfer rules](https://github.com/napplet/naps/pull/166).
+The current [NIP-5D wire format](https://github.com/nostr-protocol/nips/pull/2303)
+specifies JSON objects. Its wording also needs to allow these payloads before
+a binary Web binding can claim conformance.
 
 ## Wire Protocol
 
 Messages follow the `domain.action` envelope. Each row lists the fields
 besides `type`. A named record in the table contributes its fields directly.
+
+The shell and one processor are the two endpoints. The shell MUST match
+each incoming message to the flow on the bound session. It MUST NOT forward
+a FLOW envelope to another processor. To use one result as another
+processor's input, the shell issues a new pull on that processor's flow.
+No destination address appears in the envelope.
 
 | Type | Direction | Payload fields |
 | --- | --- | --- |
@@ -257,7 +266,7 @@ network encoding.
 ## Security Considerations
 
 The runtime MUST authenticate the endpoint against the verified manifest
-and artifact before opening and route only within that live registration.
+and artifact before opening and accept messages only on that live registration.
 A domain declaration, format, flow identifier or payload is never a grant.
 A replacement document cannot inherit pending work. Two sessions may use
 the same pull id without sharing results. The runtime MUST apply user
