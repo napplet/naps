@@ -15,6 +15,7 @@ contracts.
 - [Layering](#layering)
 - [Projections](#projections)
 - [How it works](#how-it-works)
+  - [Message format](#message-format)
 - [Interfaces and conventions](#interfaces-and-conventions)
 - [NAAT deprecation](#naat-deprecation)
 - [Boundary rule](#boundary-rule)
@@ -29,7 +30,7 @@ contracts.
 | Term | Meaning |
 |------|---------|
 | **Seam** | The boundary between a napplet and its runtime — what's offered, and how it's asked for. Transport-agnostic. |
-| **Napplet** | A Nostr applet: a small, single-purpose app. Described by a [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) manifest. |
+| **Napplet** | A small, single-purpose app that speaks the Nostr Applet Protocol (`napplet`). |
 | **Runtime** (shell) | The host that composes napplets and provides their capabilities. |
 | **NAP** | One capability contract in the seam — operations, message schema, error model, and trust boundary. Never the delivery mechanism. |
 | **Domain** | A capability's short name (`relay`, `intent`); how a NAP is referenced and discovered. |
@@ -40,17 +41,17 @@ contracts.
 
 ## What is a napplet?
 
-A napplet is a Nostr applet — a small app that does one thing well. A chat
-widget, a feed viewer, a profile editor, and a relay manager are four napplets,
-not one app with four tabs. **The runtime composes napplets; napplets do not
-compose themselves.**
+A napplet SHOULD do one thing well. A user might compose a chat widget, a
+feed viewer, a profile editor and a relay manager in the same workspace.
+The shell composes the napplets under the user's control. Napplets do not
+compose themselves.
 
-A napplet is described and distributed as a
-[NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) manifest: a signed
-snapshot, root, or named napplet event describing a
-self-contained artifact and its advertised capabilities. The runtime verifies
-the artifact against the manifest before running it. See the upstream manifest
-and identity rules; a `d` tag alone is not a publisher-scoped identity.
+On the web, a signed [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)
+manifest describes a self-contained artifact. It can be a snapshot, root or
+named event. The runtime verifies the artifact before running it. A `d` tag
+alone cannot establish publisher identity. The [web projection](projections/web.md)
+applies both to existing manifests with no `T` tag and to manifests explicitly
+selecting `napplet`.
 
 ## What is a NAP?
 
@@ -61,7 +62,7 @@ request/result shape.*
 
 A NAP is **not**:
 
-- **the transport.** `postMessage`, iframes, and `window.napplet.*` are
+- **the transport.** `MessagePort`, iframes, and `window.napplet.*` are
   *projection* details (see [Projections](#projections)), not the NAP. The same
   `NAP-RELAY` contract could be carried by IPC, an FFI call, or WASM imports.
 - **Nostr itself.** Napplets are Nostr-native — identities are pubkeys, manifests
@@ -71,15 +72,17 @@ A NAP is **not**:
 
 ## Layering
 
-```
-Manifest what a napplet IS / how it's described    artifact, identity   (substrate)
-  NAP    what a runtime offers a napplet           the capability seam  (this repo)
-   └─ projection: web, native, WASM, …             same contracts, different host
-```
+[NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) defines how a shell verifies
+and isolates a web applet, selects a protocol and binds a private port to
+one document. The [web projection](projections/web.md) defines how a shell
+speaks `napplet` on that port. It owns the namespace, JSON messages, domain
+discovery and Napplet-specific manifest and handler tags. Each NAP owns one
+domain within that protocol.
 
-[NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) defines the web napplet manifest.
-A NAP defines a capability the napplet can ask a runtime for. A *projection*
-implements that seam for a concrete host.
+When a NAP refers to the [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)
+wire format or web namespace, the [message format](#message-format) and
+[web projection](projections/web.md) are the applicable Napplet rules.
+The host's verification, transport and revocation rules still apply.
 
 ## Projections
 
@@ -90,7 +93,7 @@ same contract everywhere; only the host idiom changes.
 
 | Projection | Status | Spec |
 |------------|--------|------|
-| **Web** — iframes + `postMessage`, injected domains and URI-to-payload binding on `window.napplet.*` | In use | [projections/web.md](projections/web.md) ([NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)) |
+| **Web** — `napplet` on a dedicated `MessagePort`, injected domains and URI-to-payload binding on `window.napplet.*` | In use | [projections/web.md](projections/web.md) ([NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)) |
 | Native (OS process + IPC/FFI) | Possible | — |
 | WASM (host imports) | Possible | — |
 
@@ -107,19 +110,10 @@ In the [web projection](projections/web.md), the presence of
 `window.napplet.relay` means the runtime exposes `relay`. Discovery requires no
 `shell` domain or handshake.
 
-A [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) manifest declares required domains
-with `R` tags and optional integrations with `O` tags. These are declarations,
-not grants. The runtime checks the complete required set before loading; missing
-optional domains alone do not prevent loading.
-
-**Request / result.** Messages are objects with a `type` discriminant in
-`domain.action` form. Request/result pairs correlate by `id`; fire-and-forget
-messages omit it; runtimes may push unsolicited messages.
-
-```
--> { "type": "relay.publish", "id": "a1", "event": { … } }   // napplet → runtime
-<- { "type": "relay.publish.result", "id": "a1", "ok": true } // runtime → napplet
-```
+The [web manifest declarations](projections/web.md#manifest-declarations)
+name required domains with `R` and optional integrations with `O`. A shell
+advertises its supported domains with [`N` tags](projections/web.md#shell-handlers).
+Only runtime policy can grant access.
 
 **Mediation & trust.** The runtime is the policy boundary. Napplets are
 untrusted: they never receive signing keys, wallet credentials, or raw network
@@ -127,6 +121,25 @@ access. Security-critical operations (signing, payments, uploads) are performed
 by the runtime on the napplet's behalf, gated by per-napplet capability policy.
 The runtime binds each endpoint to the verified manifest and artifact identity,
 not to identity claims from the napplet or an untrusted host.
+
+### Message format
+
+Messages are objects with a string `type` in `domain.action` form. The domain
+owns all types under its prefix, including multi-part actions such as
+`inc.channel.open.result`. Request/result pairs correlate by `id`.
+Fire-and-forget messages omit it. The runtime can also push unsolicited
+messages. The [web projection](projections/web.md#message-delivery) specifies
+the JSON representation and delivery rules.
+
+```text
+-> { "type": "identity.getPublicKey", "id": "a1" }
+<- { "type": "identity.getPublicKey.result", "id": "a1", "pubkey": "" }
+```
+
+Each NAP MUST define all valid types for its domain, the payload shape and
+expected shell behavior for each message, and the behavior of the exposed
+domain object. Each NAP MUST be independently implementable. A shell MAY
+support any subset of NAPs, subject to their declared dependencies.
 
 ## Interfaces and conventions
 
@@ -270,5 +283,5 @@ remain subject to their own terms. CC0 does not grant patent or trademark rights
 
 ## References
 
-- Web projection: [projections/web.md](projections/web.md) — [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) (living, upstream document)
-- Napplet manifest / identity: [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)
+- [Napplet web projection](projections/web.md) defines the browser binding.
+- [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) defines the web applet host and signed manifest.

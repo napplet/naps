@@ -53,8 +53,9 @@ metadata, usually:
 ```
 
 or through `intent.available()` candidate `contracts` and `conventions`.
-Trailing `i` values advertise parameter names, not types or values. The manifest
-format belongs to [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303).
+Trailing `i` values advertise parameter names, not types or values. The [web projection](projections/web.md#manifest-declarations)
+defines these tags on a [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303)
+manifest.
 
 ## Implementations
 
