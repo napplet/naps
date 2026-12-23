@@ -235,3 +235,5 @@ is not authorized to see. A flow conveys no signing, storage or network access.
 No released implementation is claimed for this draft.
 
 ## Changelog
+
+- `321615c` - Define shell-driven interval requests, bounded outstanding work, cancellation, control signals and session-scoped closure.
