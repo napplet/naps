@@ -201,10 +201,25 @@ An unknown cancellation is harmless. No error reveals another session.
 
 ## Shell Behavior
 
-The shell MUST perform all flow operations locally. It MUST NOT make a
-network request to open, process, route or close a flow. A format name or
-payload cannot trigger a lookup, a fetch or a relay publication. Acquiring
-the napplet or its inputs under separate authority is outside this contract.
+### Local processing boundary
+
+The shell MUST keep FLOW isolated from its networking and signer services.
+Every operation MUST work with both services unavailable once the processor
+and its inputs are present. The shell MUST NOT make a network request,
+contact a relay, invoke a signer or prompt for signing in response to any
+FLOW message. This includes errors, cancellation and close.
+
+The shell MUST treat format names, signals, inputs, results and error text
+as data. It MUST NOT forward them to those services or dispatch a nested
+request to another domain, even if the session holds a separate grant.
+A record that resembles a signing request is just a record. A URL is just
+text. Acquiring an artifact or input under separate authority is outside FLOW.
+
+The shell can observe the envelope, interval, byte count, timing and outcome
+locally without serializing the payload. FLOW defines no Nostr event or
+network encoding.
+
+### Lifecycle
 
 1. **Open.** The shell MUST bind a flow to one live, authorized napplet
    session. It MUST deliver `flow.opened` before any work or signals.
@@ -252,7 +267,8 @@ The consumer validates the meaning of every result before using it. The
 runtime MUST NOT take routing or authority from processor data. A view can
 expose its entire backing buffer. Senders MUST isolate any bytes the recipient
 is not authorized to see. A flow conveys no signing, storage or network
-access. The shell MUST NOT act as a network proxy for a processor.
+access. The [local processing boundary](#local-processing-boundary) applies
+even if a processor is malicious or the shell is online.
 
 ## Implementations
 
