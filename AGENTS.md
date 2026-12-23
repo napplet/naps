@@ -13,8 +13,8 @@ then fan out via the links below. `CLAUDE.md` is a symlink to this file.
 | [README.md](README.md) | Concepts, **glossary (canonical terms)**, NAP registry |
 | [SOUL.md](SOUL.md) | Agent identity, values, boundaries, and working character |
 | [naps/](naps/) | Runtime-provided NAP interface definitions — `NAP-<WORD>.md` |
-| [projections/](projections/) | The seam mapped to a host (e.g. [web](projections/web.md)) |
-| [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) | The web projection — **normative, living, upstream**. Link it; never mirror it here |
+| [projections/](projections/) | Host bindings, including the normative [Napplet web projection](projections/web.md) |
+| [NIP-5D](https://github.com/nostr-protocol/nips/pull/2303) | The web applet host, signed manifest, isolation and port binding. Link the living upstream document here. Never mirror it. |
 | `*-TEMPLATE.md` | Start here for a new spec |
 
 ## Goal — never compromise
